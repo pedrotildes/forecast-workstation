@@ -12,6 +12,8 @@ import { DEFAULTS, LAYERS, VIEWS } from "fw3d/views.js";
 const KM_DEG = 111.2;
 const TOP_KM = 16;
 const BG = { dark: 0x0b0d11, white: 0xffffff };
+// axis label colours on a dark (screen) or light (exported image) background
+const INK = { light: { km: "#dbe3ec", hpa: "#9fb3c8", ll: "#b8c4d2" }, dark: { km: "#1d2733", hpa: "#3d5066", ll: "#33414f" } };
 
 // terrain colours (m → rgb)
 const TERRAIN = [[0, [79, 121, 66]], [400, [138, 154, 91]], [900, [181, 155, 106]], [1800, [150, 120, 90]],
@@ -81,6 +83,7 @@ export class Viewer {
     }
     this.cache = new Map();             // "frame|layer|iso" → BufferGeometry
     this.cameraId = "oblique";
+    this.ink = INK.light;
     this.onchange = null;
 
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: false });
@@ -251,13 +254,13 @@ export class Viewer {
     const zstep = 2 * this.exaggeration < hl * 1.3 ? 4 : 2;
     const hv = Math.min(hl, zstep * this.exaggeration * 0.7);
     for (let z = 0; z <= TOP_KM; z += zstep) {
-      const s = label(`${z} ${t("axis.km", this.lang)}`, { height: hv });
+      const s = label(`${z} ${t("axis.km", this.lang)}`, { height: hv, color: this.ink.km });
       s.position.copy(this.W(x0, y0, z)).add(new THREE.Vector3(-hl * 1.6, 0, hl * 0.3));
       this.axes.add(s);
     }
     for (const r of this.meta.p_ref || []) {
       if (![850, 700, 500, 300, 200, 100].includes(r.p)) continue;
-      const s = label(t("axis.hpa", this.lang, { p: r.p }), { height: hv * 0.85, color: "#9fb3c8" });
+      const s = label(t("axis.hpa", this.lang, { p: r.p }), { height: hv * 0.85, color: this.ink.hpa });
       s.position.copy(this.W(x0, y1, r.z / 1000)).add(new THREE.Vector3(-hl * 2.2, 0, 0));
       this.axes.add(s);
     }
@@ -265,14 +268,14 @@ export class Viewer {
     const b = this.meta.box;
     const step = Math.max(b.lat1 - b.lat0, b.lon1 - b.lon0) > 40 ? 10 : 5;
     const fmtLat = (v) => `${Math.abs(v)}°${v >= 0 ? "N" : "S"}`;
-    const fmtLon = (v) => `${Math.abs(v)}°${v >= 0 ? (this.lang === "pt" ? "E" : "E") : "W"}`;
+    const fmtLon = (v) => `${Math.abs(v)}°${v >= 0 ? "E" : "W"}`;
     for (let la = Math.ceil(b.lat0 / step) * step; la <= b.lat1; la += step) {
-      const s = label(fmtLat(la), { height: hl * 0.9, color: "#b8c4d2" });
+      const s = label(fmtLat(la), { height: hl * 0.9, color: this.ink.ll });
       s.position.copy(this.W(x0, this.Y(la), 0)).add(new THREE.Vector3(-hl * 1.8, 0, 0));
       this.axes.add(s);
     }
     for (let lo = Math.ceil(b.lon0 / step) * step; lo <= b.lon1; lo += step) {
-      const s = label(fmtLon(lo), { height: hl * 0.9, color: "#b8c4d2" });
+      const s = label(fmtLon(lo), { height: hl * 0.9, color: this.ink.ll });
       s.position.copy(this.W(this.X(lo), y0, 0)).add(new THREE.Vector3(0, 0, hl * 1.4));
       this.axes.add(s);
     }
@@ -633,8 +636,9 @@ export class Viewer {
     });
   }
 
-  // draws the current view at width × height on a new 2-D canvas (exports)
-  renderTo(width, height, background = "white") {
+  // draws the current view at width × height on a new 2-D canvas (exports); axis labels in
+  // the export language, dark on light backgrounds
+  renderTo(width, height, background = "white", lang = this.lang) {
     const r = this.renderer;
     const max = Math.min(r.capabilities.maxTextureSize, r.getContext().getParameter(r.getContext().MAX_RENDERBUFFER_SIZE));
     if (width > max || height > max) {
@@ -644,6 +648,10 @@ export class Viewer {
     }
     const size = new THREE.Vector2();
     r.getSize(size);
+    const keep = { lang: this.lang, ink: this.ink };
+    this.lang = lang;
+    this.ink = background === "dark" ? INK.light : INK.dark;
+    this.buildAxes();
     const ratio = r.getPixelRatio();
     const aspect = this.camera.aspect;
     r.setPixelRatio(1);
@@ -656,6 +664,9 @@ export class Viewer {
     const out = document.createElement("canvas");
     out.width = width; out.height = height;
     out.getContext("2d").drawImage(r.domElement, 0, 0);
+    this.lang = keep.lang;
+    this.ink = keep.ink;
+    this.buildAxes();
     r.setClearColor(BG.dark, 1);
     r.setPixelRatio(ratio);
     r.setSize(size.x, size.y, false);

@@ -432,6 +432,15 @@
       <p class="hint">Análises com todos os níveis de pressão do arquivo do evento. A caixa acompanha a trajetória
       do sistema (±10°); rodar com o rato, aproximar com a roda, deslocar com o botão direito.</p>
     </section>
+    <section class="case-only" data-p="scene3d">
+      <h3>Exportar</h3>
+      <div class="row"><select id="s3d-lang"><option value="pt">Português</option><option value="en">English</option></select>
+        <select id="s3d-bg"><option value="white">Fundo branco</option><option value="dark">Fundo escuro</option><option value="transparent">Transparente</option></select></div>
+      <div class="row"><select id="s3d-png-size"><option value="1920x1080">1920×1080</option><option value="3840x2160">3840×2160 (4K)</option><option value="custom">Largura livre…</option></select>
+        <input id="s3d-png-w" class="hidden" type="number" value="2000" min="400" step="100" title="Largura (px); a altura segue a proporção da vista"></div>
+      <button class="primary" id="s3d-png">Imagem PNG</button>
+      <p class="hint" id="s3d-exp-note">A imagem leva título, hora, exagero vertical, legenda e fonte dos dados, na língua escolhida.</p>
+    </section>
     <section class="case-only" data-p="atcf">
       <h3>Previsões emitidas</h3>
       <select id="case-atcf-base"></select>

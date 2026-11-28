@@ -1147,6 +1147,29 @@ async function loadCase3d() {
   status(`Modelo 3D · ${meta.event.name} · ${meta.model.name}`, "ok");
 }
 
+async function export3d(kind) {
+  if (!S3.viewer || !S3.meta) return;
+  const note = $("#s3d-exp-note");
+  const [ex, sv] = await Promise.all([import("fw3d/exporter.js"), import("fw3d/save.js")]);
+  const lang = $("#s3d-lang").value, background = $("#s3d-bg").value;
+  try {
+    if (kind === "png") {
+      let [w, h] = $("#s3d-png-size").value.split("x").map(Number);
+      if ($("#s3d-png-size").value === "custom") {
+        const c = $("#scene3d");
+        w = Math.round(+$("#s3d-png-w").value);
+        h = Math.round(w * c.clientHeight / c.clientWidth);
+      }
+      note.textContent = "A gerar a imagem…";
+      const blob = await ex.exportPNG(S3.viewer, S3.meta, { width: w, height: h, background, lang });
+      const path = await sv.saveBlob(blob, ex.exportName(S3.viewer, S3.meta, "png"));
+      note.textContent = path ? `Imagem ${w}×${h} guardada: ${path}` : "Exportação cancelada.";
+    }
+  } catch (e) {
+    note.textContent = "Erro: " + e.message;
+  }
+}
+
 // ------------------------------------------------------------------ vertical cross-sections
 function xsKinds(box) {
   box.innerHTML = XS_KINDS.map(([id, name]) => `<button data-k="${id}" class="${id === S.xs.kind ? "on" : ""}">${name}</button>`).join("");
@@ -1322,6 +1345,8 @@ function initCases() {
     loadCase3d();
   };
   $("#s3d-reset").onclick = () => { S3.box = null; loadCase3d(); };
+  $("#s3d-png-size").onchange = (e) => $("#s3d-png-w").classList.toggle("hidden", e.target.value !== "custom");
+  $("#s3d-png").onclick = () => export3d("png");
   $("#case-region").value = S.cs.region;
   $("#case-region").onchange = (e) => { S.cs.region = e.target.value; show(); };
   $("#case-every").onchange = (e) => { S.cs.every = +e.target.value; show(); };
