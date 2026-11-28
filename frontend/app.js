@@ -1085,9 +1085,9 @@ async function loadCase3d() {
   const note = $("#s3d-load-note");
   if (!S.cs.eid) return;
   note.textContent = "A preparar o modelo 3D…";
-  let mod, fmt, meta;
+  let mod, fmt, ctl, meta;
   try {
-    [mod, fmt] = await Promise.all([import("fw3d/viewer.js"), import("fw3d/format.js")]);
+    [mod, fmt, ctl] = await Promise.all([import("fw3d/viewer.js"), import("fw3d/format.js"), import("fw3d/controls.js")]);
     const q = { model: S.cs.model, system: S.cs.system3d || "", ...(S3.box || {}) };
     meta = await api(`/api/cases/${S.cs.eid}/scene3d/meta?` + qs(q));
   } catch (e) {
@@ -1112,6 +1112,8 @@ async function loadCase3d() {
   S3.ok = new Array(n).fill(null);
   const first = Math.max(0, meta.focus ? meta.times.findIndex((t) => t.time === meta.focus) : 0);
   S3.viewer.current = first;
+  if (S3.controls) S3.controls.destroy();
+  S3.controls = ctl.mountControls(S3.viewer, $("#scene3d"), { lang: "pt", times: meta.times });
   const queue = [first, ...meta.times.map((_, i) => i).filter((i) => i !== first)];
   let done = 0, failed = 0;
   const b = meta.box;
@@ -1127,10 +1129,12 @@ async function loadCase3d() {
         if (gen !== S3.gen) return;
         S3.frames[i] = buf;
         S3.ok[i] = true;
+        S3.controls.setAvailable(i, true);
         S3.viewer.setFrame(i, fmt.parseFrame(buf));
       } catch (e) {
         if (gen !== S3.gen || e.name === "AbortError") return;
         S3.ok[i] = false;
+        S3.controls.setAvailable(i, false);
         failed++;
       }
       done++;
