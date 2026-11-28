@@ -286,3 +286,99 @@ def thin(seeds: np.ndarray, mask: np.ndarray, k: int = MAX_SHOWN) -> np.ndarray:
     if len(rest):
         pick += list(rng.choice(rest, min(k - len(pick), len(rest)), replace=False))
     return np.sort(np.array(pick, int))
+
+
+# ------------------------------------------------------------------ release times and the whole computation
+MIN_AFTER_H = 36
+TRAJ_VERSION = 1
+_LOCK = (None, None)
+
+
+def _dt(s):
+    import datetime as dt
+    return dt.datetime.fromisoformat(str(s)[:19])
+
+
+def release_options(times: list[dict], track: list[dict], focus: str | None) -> tuple[list[str], str | None]:
+    """Release times offered: analyses with a known centre and ≥ 36 h of analyses after them;
+    the default is the one nearest to the system's reference time − 24 h."""
+    import datetime as dt
+    if not times or not track:
+        return [], None
+    tt = [_dt(p["time"]) for p in track]
+    first, last = min(tt), max(tt)
+    end = _dt(times[-1]["time"])
+    opts = [t["time"] for t in times
+            if first <= _dt(t["time"]) <= last and end - _dt(t["time"]) >= dt.timedelta(hours=MIN_AFTER_H)]
+    if not opts:
+        return [], None
+    if not focus:
+        return opts, opts[0]
+    target = _dt(focus) - dt.timedelta(hours=24)
+    return opts, min(opts, key=lambda s: abs((_dt(s) - target).total_seconds()))
+
+
+def _seeds(clat: float, clon: float, domain) -> np.ndarray:
+    lats = np.arange(np.ceil((clat - 14) * 2) / 2, clat + 14, 0.5)
+    lons = np.arange(np.ceil((clon - 20) * 2) / 2, clon + 20, 0.5)
+    LA, LO = np.meshgrid(lats, lons, indexing="ij")
+    dx, dy = _km(LO, LA, clon, clat)
+    keep = (np.hypot(dx, dy) <= R_SEED) & (LA >= domain.lat0) & (LA <= domain.lat1) & \
+        (LO >= domain.lon0) & (LO <= domain.lon1)
+    pts = np.c_[LO[keep], LA[keep]]
+    levels = np.r_[np.arange(1000, 799, -25), np.arange(500, 249, -50)].astype(float)
+    return np.array([[x, y, p] for x, y in pts for p in levels])
+
+
+def _compute_sync(model_id: str, times: list[dict], track: list[dict], release: str, domain) -> dict:
+    import datetime as dt
+    t0 = _dt(release)
+    sel = [t for t in times if t0 <= _dt(t["time"]) <= t0 + dt.timedelta(hours=48)]
+    W = load_winds(model_id, sel, domain)
+    clat0, clon0 = centre_at(track, t0, np.array([0.0]))
+    if not np.isfinite(clat0[0]):
+        raise ValueError("o centro do sistema não é conhecido à hora de partida")
+    seeds = _seeds(float(clat0[0]), float(clon0[0]), domain)
+    H = int(min(48, W["hours"][-1]))
+    tr = integrate(W, seeds, hours=H)
+    clat, clon = centre_at(track, t0, np.arange(H + 1, dtype=float))
+    masks = classify(tr, clat, clon)
+    ends = {0: "ok", 1: "left", 2: "ground"}
+    streams = {}
+    for name, m in masks.items():
+        out = []
+        for n in thin(seeds, m):
+            ok = np.isfinite(tr["lon"][:, n]) & np.isfinite(tr["z"][:, n])
+            last = int(np.where(ok)[0].max()) + 1 if ok.any() else 0
+            pts = [[round(float(tr["lon"][h, n]), 3), round(float(tr["lat"][h, n]), 3),
+                    int(round(float(tr["p"][h, n]))), int(round(float(tr["z"][h, n])))]
+                   for h in range(last) if ok[h]]
+            if len(pts) >= 2:
+                out.append({"pts": pts, "end": ends[int(tr["end"][n])]})
+        streams[name] = out
+    step = float(np.median(np.diff(W["hours"]))) if len(W["hours"]) > 1 else 6.0
+    return {"release": release, "hours": [(t0 + dt.timedelta(hours=h)).isoformat() for h in range(H + 1)],
+            "step_h": int(round(step)), "streams": streams,
+            "counts": {"seeds": int(len(seeds)), **{k: int(m.sum()) for k, m in masks.items()}},
+            "criteria": {"wcb_dp": WCB_DP, "di_dp": DI_DP, "r_seed_km": R_SEED, "ccb_r_km": CCB_R,
+                         "ccb_rot_deg": CCB_ROT, "ccb_pmin": CCB_PMIN, "ccb_hours": CCB_HOURS}}
+
+
+async def compute(model, ev: dict, sysd: dict, release: str) -> dict:
+    """Airstream trajectories of the event for one release time (archive only)."""
+    import asyncio
+    from . import cases, scene3d
+    global _LOCK
+    loop = asyncio.get_running_loop()
+    if _LOCK[0] is not loop:
+        _LOCK = (loop, asyncio.Lock())
+    cases._use(ev)
+    times = scene3d.scene_times(model.id, ev)
+    track = await cases.track_analysis(model, ev, sysd) if sysd else []
+    opts, _ = release_options(times, track, None)
+    if release not in opts:
+        raise ValueError("hora de partida não disponível: é preciso o centro do sistema conhecido e pelo menos "
+                         f"{MIN_AFTER_H} h de análises depois")
+    domain = cases._domain(model)
+    async with _LOCK[1]:
+        return await asyncio.to_thread(_compute_sync, model.id, times, track, release, domain)

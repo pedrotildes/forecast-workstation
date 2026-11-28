@@ -1031,13 +1031,42 @@ async def case_scene3d_meta(eid: str, model: str = "gfs", system: str = "",
     if not focus and track:
         focus = min(track, key=lambda p: p["p"])["time"]
     coast = await asyncio.to_thread(scene3d.coastlines, box)
+    from .trajectories import release_options
+    times = scene3d.scene_times(model, ev)
+    releases, release = release_options(times, track, focus)
     return _clean({
         "event": {"id": ev["id"], "name": ev["name"]},
         "model": {"id": m.id, "name": m.name, "source": m.source},
         "system": sysd["name"] if sysd else None, "systems": [s["name"] for s in syss],
         "box": {"lat0": box.lat0, "lat1": box.lat1, "lon0": box.lon0, "lon1": box.lon1},
-        "times": scene3d.scene_times(model, ev), "track": track, "coast": coast,
-        "p_ref": scene3d.pressure_ref(), "focus": focus})
+        "times": times, "track": track, "coast": coast,
+        "p_ref": scene3d.pressure_ref(), "focus": focus, "releases": releases, "release": release})
+
+
+@app.get("/api/cases/{eid}/scene3d/trajectories")
+async def case_scene3d_trajectories(eid: str, release: str, model: str = "gfs", system: str = ""):
+    """Airstreams (warm and cold conveyor belts, dry intrusion) for one release time."""
+    from . import trajectories
+    from .cases import systems
+    ev = _case_event(eid)
+    if model not in MODELS:
+        raise HTTPException(400, "modelo desconhecido")
+    syss = systems(ev)
+    sysd = next((s for s in syss if s["name"] == system), syss[0] if syss else None)
+    if sysd is None:
+        raise HTTPException(404, "o evento não tem sistemas a seguir")
+    key = hashlib.sha1(json.dumps([trajectories.TRAJ_VERSION, eid, ev.get("updated"), model, sysd["name"],
+                                   release]).encode()).hexdigest()
+    p = IMG_CACHE / f"s3dt_{key}.json"
+    if not p.exists():
+        try:
+            data = await trajectories.compute(MODELS[model], ev, sysd, release)
+        except (ValueError, FieldUnavailable) as e:
+            raise HTTPException(404, str(e)) from None
+        tmp = p.with_suffix(f".{os.getpid()}.tmp")
+        tmp.write_text(json.dumps(data, separators=(",", ":")))
+        tmp.replace(p)
+    return FileResponse(p, media_type="application/json")
 
 
 @app.get("/api/cases/{eid}/xtimes")

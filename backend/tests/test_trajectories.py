@@ -190,3 +190,121 @@ def test_thin_spreads_and_caps():
     assert len(a) <= 150 and (a >= 1000).any()
     assert np.array_equal(a, tj.thin(seeds, mask, k=150))
     assert len(tj.thin(seeds, np.zeros(len(seeds), bool))) == 0
+
+
+# ------------------------------------------------------------------ release times, compute, endpoint
+import asyncio  # noqa: E402
+
+from app import cases, scene3d  # noqa: E402
+from app.models import MODELS  # noqa: E402
+
+
+def _times(start="2026-11-27T00:00:00", n=11, step=6):
+    import datetime as dt
+    t0 = dt.datetime.fromisoformat(start)
+    out = []
+    for k in range(n):
+        t = t0 + dt.timedelta(hours=step * k)
+        out.append({"time": t.isoformat(), "run": f"{t:%Y%m%d%H}", "step": 0})
+    return out
+
+
+def _track(t_first, t_last, lat=40.0, lon=-15.0):
+    import datetime as dt
+    a, b = dt.datetime.fromisoformat(t_first), dt.datetime.fromisoformat(t_last)
+    out, t = [], a
+    while t <= b:
+        out.append({"time": t.isoformat(), "lat": lat, "lon": lon, "p": 990.0})
+        t += dt.timedelta(hours=3)
+    return out
+
+
+def test_release_options():
+    times = _times(n=11)                                   # 27/11 00Z … 29/11 12Z
+    track = _track("2026-11-27T21:00:00", "2026-11-29T03:00:00")
+    opts, default = tj.release_options(times, track, "2026-11-28T18:00:00")
+    # centre known (≥ 21Z) and ≥ 36 h of analyses after (≤ 28/11 00Z)
+    assert opts == ["2026-11-28T00:00:00"]
+    assert default == "2026-11-28T00:00:00"
+    opts2, d2 = tj.release_options(times, _track("2026-11-27T00:00:00", "2026-11-29T12:00:00"), None)
+    assert opts2[0] == "2026-11-27T00:00:00" and opts2[-1] == "2026-11-28T00:00:00" and d2 == opts2[0]
+    assert tj.release_options(times, [], None) == ([], None)
+
+
+@pytest.fixture
+def fake_case(monkeypatch):
+    times = _times(n=11)
+    monkeypatch.setattr(scene3d, "scene_times", lambda model_id, ev: times)
+
+    async def track(model, ev, system, ref=None):
+        return _track("2026-11-27T00:00:00", "2026-11-29T12:00:00")
+    monkeypatch.setattr(cases, "track_analysis", track)
+    monkeypatch.setattr(cases, "_domain", lambda model=None: Domain(-30.0, 0.0, 30.0, 50.0))
+
+    def winds(model_id, sel, domain):
+        W = make_w(w=lambda t, LA, LO: np.where(LO > -15, -0.6, 0.3).astype(float), nt=len(sel))
+        return W
+    monkeypatch.setattr(tj, "load_winds", winds)
+    return {"id": "x", "name": "X", "region": "nea", "start": times[0]["time"], "end": times[-1]["time"],
+            "updated": "1"}
+
+
+def test_compute_json_shape(fake_case):
+    d = asyncio.run(tj.compute(MODELS["gfs"], fake_case, {"name": "X", "lat": 40, "lon": -15,
+                                                          "time": "2026-11-27T00:00"}, "2026-11-27T12:00:00"))
+    assert set(d) >= {"release", "hours", "step_h", "streams", "counts", "criteria"}
+    assert d["release"] == "2026-11-27T12:00:00" and d["step_h"] == 6
+    assert set(d["streams"]) == {"wcb", "ccb", "di"}
+    assert d["counts"]["wcb"] > 0 and d["counts"]["di"] > 0
+    for s in d["streams"].values():
+        assert len(s) <= 150
+        for t in s:
+            assert t["end"] in ("ok", "left", "ground")
+            for pt in t["pts"]:
+                assert len(pt) == 4 and all(isinstance(v, (int, float)) and math.isfinite(v) for v in pt)
+    assert d["counts"]["wcb"] >= len(d["streams"]["wcb"])
+    with pytest.raises(ValueError):
+        asyncio.run(tj.compute(MODELS["gfs"], fake_case, {"name": "X", "lat": 40, "lon": -15,
+                                                          "time": "2026-11-27T00:00"}, "2026-11-29T00:00:00"))
+
+
+def _client_event(monkeypatch):
+    from app import main
+    ev = {"id": "x", "name": "X", "region": "nea", "start": "2026-11-27T00:00:00", "end": "2026-11-29T12:00:00",
+          "updated": "1", "systems": [{"name": "X", "lat": 40, "lon": -15, "time": "2026-11-27T00:00"}]}
+    monkeypatch.setattr(archive, "get_event", lambda eid: ev if eid == "x" else None)
+    return main
+
+
+def test_endpoint_404_bad_release(fake_case, monkeypatch):
+    from fastapi.testclient import TestClient
+    main = _client_event(monkeypatch)
+    r = TestClient(main.app).get("/api/cases/x/scene3d/trajectories",
+                                 params={"model": "gfs", "release": "2026-11-29T06:00:00"})
+    assert r.status_code == 404 and "partida" in r.json()["detail"]
+
+
+def test_endpoint_cached(fake_case, monkeypatch, tmp_path):
+    from fastapi.testclient import TestClient
+    main = _client_event(monkeypatch)
+    monkeypatch.setattr(main, "IMG_CACHE", tmp_path)
+    calls = []
+
+    async def fake(model, ev, sysd, release):
+        calls.append(1)
+        return {"release": release, "hours": [], "step_h": 6, "streams": {"wcb": [], "ccb": [], "di": []},
+                "counts": {"seeds": 0, "wcb": 0, "ccb": 0, "di": 0}, "criteria": {}}
+    monkeypatch.setattr(tj, "compute", fake)
+    c = TestClient(main.app)
+    q = {"model": "gfs", "release": "2026-11-27T12:00:00"}
+    assert c.get("/api/cases/x/scene3d/trajectories", params=q).status_code == 200
+    assert c.get("/api/cases/x/scene3d/trajectories", params=q).status_code == 200
+    assert len(calls) == 1
+
+
+def test_meta_lists_releases(fake_case, monkeypatch):
+    from fastapi.testclient import TestClient
+    main = _client_event(monkeypatch)
+    monkeypatch.setattr(scene3d, "coastlines", lambda box: [])
+    d = TestClient(main.app).get("/api/cases/x/scene3d/meta", params={"model": "gfs"}).json()
+    assert d["releases"][0] == "2026-11-27T00:00:00" and d["release"] in d["releases"]
