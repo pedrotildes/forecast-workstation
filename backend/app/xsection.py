@@ -163,6 +163,26 @@ def _fill_nan(a):
     return a
 
 
+def ertel_pv(u, v, th, P, lats, lons) -> np.ndarray:
+    """Isobaric Ertel potential vorticity (PVU) on a (level, lat, lon) grid.
+
+    ``u``, ``v`` (m/s) and ``th`` (K) should already be smoothed; ``P`` in hPa."""
+    lats = np.asarray(lats, float)
+    dlat, dlon = float(lats[1] - lats[0]), float(lons[1] - lons[0])
+    phi = np.radians(lats)[None, :, None]
+    dy = R_EARTH * math.radians(dlat)
+    dx = R_EARTH * np.cos(phi) * math.radians(dlon)
+    pa = np.asarray(P, float) * 100.0
+    dth_dp = np.gradient(th, pa, axis=0)
+    du_dp = np.gradient(u, pa, axis=0)
+    dv_dp = np.gradient(v, pa, axis=0)
+    dth_dy = np.gradient(th, axis=1) / dy
+    dth_dx = np.gradient(th, axis=2) / dx
+    zeta = np.gradient(v, axis=2) / dx - np.gradient(u, axis=1) / dy + u * np.tan(phi) / R_EARTH
+    fcor = 2 * OMEGA * np.sin(phi)
+    return -G * ((zeta + fcor) * dth_dp + du_dp * dth_dy - dv_dp * dth_dx) * 1e6
+
+
 def compute(g: dict, lat0, lon0, lat1, lon1) -> dict:
     """Derived fields on the grid, interpolated to the section."""
     lats, lons, P = np.asarray(g["lats"], float), np.asarray(g["lons"], float), g["levels"]
@@ -181,18 +201,7 @@ def compute(g: dict, lat0, lon0, lat1, lon1) -> dict:
     sig = max(0.6, 0.25 / abs(dlat))
     sm = lambda a: gaussian_filter(_fill_nan(a), (0, sig, sig), mode="nearest")  # noqa: E731
     us, vs, ths = sm(g["u"].astype(np.float64)), sm(g["v"].astype(np.float64)), sm(th)
-    phi = np.radians(lats)[None, :, None]
-    dy = R_EARTH * math.radians(dlat)
-    dx = R_EARTH * np.cos(phi) * math.radians(dlon)
-    pa = P * 100.0
-    dth_dp = np.gradient(ths, pa, axis=0)
-    du_dp = np.gradient(us, pa, axis=0)
-    dv_dp = np.gradient(vs, pa, axis=0)
-    dth_dy = np.gradient(ths, axis=1) / dy
-    dth_dx = np.gradient(ths, axis=2) / dx
-    zeta = np.gradient(vs, axis=2) / dx - np.gradient(us, axis=1) / dy + us * np.tan(phi) / R_EARTH
-    fcor = 2 * OMEGA * np.sin(phi)
-    pv = -G * ((zeta + fcor) * dth_dp + du_dp * dth_dy - dv_dp * dth_dx) * 1e6
+    pv = ertel_pv(us, vs, ths, P, lats, lons)
 
     # ---- section points
     L = length_km(lat0, lon0, lat1, lon1)
