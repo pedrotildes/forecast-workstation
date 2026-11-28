@@ -88,3 +88,50 @@ def terrain_hypsometric(msl_hpa: np.ndarray, sp_hpa: np.ndarray, t2m_k: np.ndarr
             h = RD * tm / G * np.log(msl / sp)
         tm = t2m + 0.0065 * h / 2
     return np.maximum(h, 0.0)
+
+
+# ------------------------------------------------------------------ FW3D frame format (v1)
+_NAN_Q = 65535
+
+
+def encode_frame(header: dict, arrays: dict) -> bytes:
+    """``FW3D`` + uint32 LE header length + JSON header (padded so the data start is even) +
+    uint16 LE arrays (C order); 65535 = NaN, value = lo + q·scale."""
+    import json
+    import struct
+    fields, chunks, offset = [], [], 0
+    for name, a in arrays.items():
+        a = np.asarray(a, np.float64)
+        ok = np.isfinite(a)
+        lo = float(a[ok].min()) if ok.any() else 0.0
+        hi = float(a[ok].max()) if ok.any() else 0.0
+        scale = (hi - lo) / 65534.0 if hi > lo else 1.0
+        q = np.full(a.shape, _NAN_Q, np.uint16)
+        q[ok] = np.rint((a[ok] - lo) / scale).astype(np.uint16)
+        data = q.astype("<u2").tobytes(order="C")
+        fields.append({"name": name, "shape": list(a.shape), "lo": lo, "scale": scale, "offset": offset})
+        chunks.append(data)
+        offset += len(data)
+    head = json.dumps({**header, "fields": fields}, separators=(",", ":")).encode()
+    if (8 + len(head)) % 2:
+        head += b" "
+    return b"FW3D" + struct.pack("<I", len(head)) + head + b"".join(chunks)
+
+
+def decode_frame(b: bytes) -> tuple[dict, dict]:
+    """Inverse of :func:`encode_frame` (tests)."""
+    import json
+    import struct
+    if b[:4] != b"FW3D":
+        raise ValueError("not a FW3D frame")
+    n = struct.unpack("<I", b[4:8])[0]
+    head = json.loads(b[8:8 + n].decode())
+    base = 8 + n
+    out = {}
+    for f in head["fields"]:
+        size = int(np.prod(f["shape"]))
+        q = np.frombuffer(b, "<u2", count=size, offset=base + f["offset"]).reshape(f["shape"])
+        a = f["lo"] + q.astype(np.float64) * f["scale"]
+        a[q == _NAN_Q] = np.nan
+        out[f["name"]] = a
+    return head, out
