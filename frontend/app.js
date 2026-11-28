@@ -1087,7 +1087,6 @@ async function loadTrajectories(release) {
   const ctrl = new AbortController();
   S3.trajAbort = ctrl;
   const note = $("#s3d-load-note");
-  const before = note.textContent;
   note.textContent = "A calcular as trajetórias…";
   try {
     const r = await fetch(`/api/cases/${S.cs.eid}/scene3d/trajectories?` + qs({ model: S3.meta.model.id,
@@ -1098,7 +1097,9 @@ async function loadTrajectories(release) {
     S3.traj = d;
     S3.viewer.setTrajectories(d);
     S3.controls.refresh();
-    note.textContent = before;
+    const c = d.counts || {};
+    note.textContent = `Trajetórias de ${d.release.slice(8, 10)}/${d.release.slice(5, 7)} ${d.release.slice(11, 13)} UTC: ` +
+      `quente ${c.wcb}, fria ${c.ccb}, intrusão seca ${c.di} (de ${c.seeds})`;
   } catch (e) {
     if (e.name === "AbortError" || gen !== S3.gen || tg !== S3.trajGen) return;
     note.textContent = "Trajetórias: " + e.message;

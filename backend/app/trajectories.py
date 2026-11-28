@@ -258,8 +258,10 @@ def classify(tr: dict, clat: np.ndarray, clon: np.ndarray) -> dict:
         ahead = (dx[0] * mx + dy[0] * my) >= 0
     hh = min(H, CCB_HOURS + 1)
     with np.errstate(invalid="ignore"):
-        good = np.isfinite(dist[:hh]) & (p[:hh] >= CCB_PMIN) & (dist[:hh] <= CCB_R)
-    steady = good.sum(axis=0) >= CCB_HOURS
+        valid = np.isfinite(p[:hh])
+        known = np.isfinite(dist[:hh])
+        bad = valid & ((p[:hh] < CCB_PMIN) | (known & (dist[:hh] > CCB_R)))
+    steady = (valid.sum(axis=0) >= CCB_HOURS) & ~bad.any(axis=0)
     ang = np.arctan2(dy, dx)
     d = np.diff(ang, axis=0)
     d = (d + np.pi) % (2 * np.pi) - np.pi
@@ -280,17 +282,18 @@ def thin(seeds: np.ndarray, mask: np.ndarray, k: int = MAX_SHOWN) -> np.ndarray:
     cell = (np.floor(s[:, 1] / 2) * 1000 + np.floor(s[:, 0] / 2)) * 2 + (s[:, 2] >= 650)
     _, first = np.unique(cell, return_index=True)
     pick = list(idx[np.sort(first)])
-    if len(pick) > k:
-        return np.sort(rng.choice(pick, k, replace=False))
+    pick = [pick[i] for i in rng.permutation(len(pick))]   # one per cell, in random order:
+    if len(pick) > k:                                        # any prefix is spread over the area
+        return np.array(pick[:k], int)
     rest = np.setdiff1d(idx, pick)
     if len(rest):
         pick += list(rng.choice(rest, min(k - len(pick), len(rest)), replace=False))
-    return np.sort(np.array(pick, int))
+    return np.array(pick, int)
 
 
 # ------------------------------------------------------------------ release times and the whole computation
 MIN_AFTER_H = 36
-TRAJ_VERSION = 1
+TRAJ_VERSION = 2
 _LOCK = (None, None)
 
 
@@ -330,6 +333,15 @@ def _seeds(clat: float, clon: float, domain) -> np.ndarray:
     return np.array([[x, y, p] for x, y in pts for p in levels])
 
 
+def _points(tr: dict, n: int) -> list:
+    """[[lon, lat, p, z], …] of trajectory n, hour by hour, up to its first gap (pts[k] = hour k)."""
+    ok = np.isfinite(tr["lon"][:, n]) & np.isfinite(tr["lat"][:, n]) & np.isfinite(tr["p"][:, n]) & \
+        np.isfinite(tr["z"][:, n])
+    last = int(np.argmin(ok)) if not ok.all() else len(ok)
+    return [[round(float(tr["lon"][h, n]), 3), round(float(tr["lat"][h, n]), 3),
+             int(round(float(tr["p"][h, n]))), int(round(float(tr["z"][h, n])))] for h in range(last)]
+
+
 def _compute_sync(model_id: str, times: list[dict], track: list[dict], release: str, domain) -> dict:
     import datetime as dt
     t0 = _dt(release)
@@ -348,11 +360,7 @@ def _compute_sync(model_id: str, times: list[dict], track: list[dict], release: 
     for name, m in masks.items():
         out = []
         for n in thin(seeds, m):
-            ok = np.isfinite(tr["lon"][:, n]) & np.isfinite(tr["z"][:, n])
-            last = int(np.where(ok)[0].max()) + 1 if ok.any() else 0
-            pts = [[round(float(tr["lon"][h, n]), 3), round(float(tr["lat"][h, n]), 3),
-                    int(round(float(tr["p"][h, n]))), int(round(float(tr["z"][h, n])))]
-                   for h in range(last) if ok[h]]
+            pts = _points(tr, n)
             if len(pts) >= 2:
                 out.append({"pts": pts, "end": ends[int(tr["end"][n])]})
         streams[name] = out

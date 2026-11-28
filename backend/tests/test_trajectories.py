@@ -308,3 +308,30 @@ def test_meta_lists_releases(fake_case, monkeypatch):
     monkeypatch.setattr(scene3d, "coastlines", lambda box: [])
     d = TestClient(main.app).get("/api/cases/x/scene3d/meta", params={"model": "gfs"}).json()
     assert d["releases"][0] == "2026-11-27T00:00:00" and d["release"] in d["releases"]
+
+
+def test_thin_any_prefix_is_spread():
+    la, lo = np.meshgrid(np.arange(25.0, 45.0, 0.5), np.arange(-35.0, -5.0, 0.5), indexing="ij")
+    seeds = np.c_[lo.ravel(), la.ravel(), np.full(la.size, 900.0)]
+    a = tj.thin(seeds, np.ones(len(seeds), bool), k=150)
+    lat_all, lat_60 = seeds[a, 1], seeds[a[:60], 1]
+    # the first 60 cover (almost) the same latitudes as all 150, not only the south
+    assert lat_60.max() - lat_60.min() >= 0.8 * (lat_all.max() - lat_all.min())
+
+
+def test_ccb_ignores_hours_with_unknown_centre():
+    H = 49
+    clat, clon = _centre(H)
+    clat, clon = clat.copy(), clon.copy()
+    clat[10:20] = np.nan
+    clon[10:20] = np.nan
+    # 260° in 48 h: > 180° even counting only the hours with a known centre
+    c = tj.classify(_traj([_rot(260, 600, H)]), clat, clon)
+    assert c["ccb"][0]
+
+
+def test_pts_stop_at_the_first_gap():
+    tr = {"lon": np.array([[1.0], [2.0], [3.0], [4.0]], np.float32), "lat": np.full((4, 1), 40.0, np.float32),
+          "p": np.full((4, 1), 900.0, np.float32), "z": np.array([[1000.0], [1100.0], [np.nan], [1300.0]], np.float32)}
+    pts = tj._points(tr, 0)
+    assert [p[0] for p in pts] == [1.0, 2.0]          # pts[k] is always hour k
