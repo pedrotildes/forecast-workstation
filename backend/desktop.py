@@ -63,6 +63,7 @@ def main() -> None:
 
     import webview
 
+    os.environ["FORECAST_DESKTOP"] = "1"        # exports are saved through a native dialog
     threading.Thread(target=_serve, args=(port,), daemon=True).start()
     _wait_until_ready(port)
     webview.create_window(

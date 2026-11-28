@@ -11,7 +11,7 @@ import re
 from concurrent.futures import ProcessPoolExecutor
 
 import numpy as np
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
@@ -314,6 +314,32 @@ async def scene3d_frame(model: str, run: str, step: int, lat0: float, lat1: floa
         tmp.replace(p)
     return FileResponse(p, media_type="application/octet-stream",
                         headers={"Cache-Control": "public, max-age=3600"})
+
+
+# ---------------------------------------------------------------- exported files (3-D view)
+_SAVE_NAME = re.compile(r"^[A-Za-z0-9._ -]{1,120}$")
+
+
+@app.get("/api/export/mode")
+async def export_mode():
+    from . import savefile
+    return {"desktop": savefile.is_desktop()}
+
+
+@app.post("/api/export/save")
+async def export_save(request: Request, name: str):
+    """Saves the request body where the user chooses (native dialog, desktop app only)."""
+    from . import savefile
+    if not savefile.is_desktop():
+        raise HTTPException(409, "Só disponível na app (no navegador o ficheiro é descarregado)")
+    if not _SAVE_NAME.match(name) or name.startswith(".") or ".." in name:
+        raise HTTPException(400, "nome de ficheiro inválido")
+    data = await request.body()
+    path = await asyncio.to_thread(savefile.ask_path, name)
+    if not path:
+        return {"path": None}
+    await asyncio.to_thread(savefile.write, path, data)
+    return {"path": path}
 
 
 # ---------------------------------------------------------------- meteograms
