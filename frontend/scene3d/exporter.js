@@ -1,10 +1,11 @@
-// Exports of the 3-D view: PNG image (this file), MP4 video and standalone HTML page (below).
+// Exports of the 3-D view: PNG image, MP4 video and standalone HTML page.
 import { overlayInfo, drawOverlay } from "fw3d/overlay.js";
+import { t } from "fw3d/i18n.js";
 
 export function exportName(viewer, meta, ext) {
-  const t = meta.times[viewer.current];
-  const valid = t ? t.time.slice(0, 13).replace(/[-T:]/g, "") : "";
-  const slug = (s) => String(s).normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^A-Za-z0-9]+/g, "_").replace(/^_|_$/g, "");
+  const tm = meta.times[viewer.current];
+  const valid = tm ? tm.time.slice(0, 13).replace(/[-T:]/g, "") : "";
+  const slug = (s) => String(s).normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^A-Za-z0-9]+/g, "_").replace(/^_|_$/g, "");
   return `${slug(meta.event.name)}_${meta.model.id}_${valid}_${viewer.view || "3d"}.${ext}`;
 }
 
@@ -17,4 +18,100 @@ export function composeFrame(viewer, meta, { width, height, background, lang }) 
 export async function exportPNG(viewer, meta, { width, height, background = "white", lang = "pt" }) {
   const canvas = composeFrame(viewer, meta, { width, height, background, lang });
   return await new Promise((res, rej) => canvas.toBlob((b) => (b ? res(b) : rej(new Error("PNG"))), "image/png"));
+}
+
+// ------------------------------------------------------------------ video
+// The sequence of what each video frame shows: an analysis index and a camera angle.
+function videoPlan(viewer, { mode, fps, secondsPerStep, orbitSeconds }) {
+  const plan = [];
+  if (mode === "orbit") {
+    const n = Math.round(fps * orbitSeconds);
+    for (let k = 0; k < n; k++) plan.push({ frame: viewer.current, angle: (k / n) * Math.PI * 2 });
+  } else {
+    const per = Math.max(1, Math.round(fps * secondsPerStep));
+    viewer.frames.forEach((f, i) => { if (f) for (let k = 0; k < per; k++) plan.push({ frame: i, angle: 0 }); });
+  }
+  return plan;
+}
+
+const even = (n) => Math.max(2, Math.round(n / 2) * 2);
+
+export async function exportVideo(viewer, meta, opts = {}) {
+  const { mode = "time", fps = 30, secondsPerStep = 1, orbitSeconds = 12, lang = "pt", background = "dark",
+    onProgress = () => {}, signal } = opts;
+  const width = even(opts.width || 1920), height = even(opts.height || 1080);
+  const saved = viewer.state;
+  const plan = videoPlan(viewer, { mode, fps, secondsPerStep, orbitSeconds });
+  if (!plan.length) throw new Error(t("exp.noVideo", lang));
+  const target = viewer.controls.target.clone();
+  const start = viewer.camera.position.clone().sub(target);
+  const out = document.createElement("canvas");
+  out.width = width; out.height = height;
+  let shown = -1;
+  const draw = (step) => {
+    if (step.frame !== shown) { viewer.showFrame(step.frame); shown = step.frame; }
+    if (mode === "orbit") {
+      const c = Math.cos(step.angle), s = Math.sin(step.angle);
+      viewer.camera.position.set(target.x + start.x * c - start.z * s, target.y + start.y, target.z + start.x * s + start.z * c);
+      viewer.camera.lookAt(target);
+    }
+    viewer.exportFrame(out);
+    drawOverlay(out.getContext("2d"), width, height, overlayInfo(viewer, meta, lang), background);
+  };
+  const aborted = () => signal && signal.aborted;
+  viewer.beginExport(width, height, background, lang);
+  try {
+    // ---- WebCodecs (frame-exact H.264)
+    const codec = width * height > 1920 * 1088 ? "avc1.640033" : "avc1.640028";
+    const cfg = { codec, width, height, bitrate: Math.round(width * height * fps * 0.12), framerate: fps };
+    const webcodecs = typeof VideoEncoder !== "undefined" && (await VideoEncoder.isConfigSupported(cfg).catch(() => ({}))).supported;
+    if (webcodecs) {
+      const { Muxer, ArrayBufferTarget } = await import("mp4-muxer");
+      const muxer = new Muxer({ target: new ArrayBufferTarget(), video: { codec: "avc", width, height, frameRate: fps },
+        fastStart: "in-memory" });
+      let failure = null;
+      const enc = new VideoEncoder({ output: (chunk, m) => muxer.addVideoChunk(chunk, m), error: (e) => { failure = e; } });
+      enc.configure(cfg);
+      for (let k = 0; k < plan.length; k++) {
+        if (aborted()) { enc.close(); throw new DOMException("cancelado", "AbortError"); }
+        if (failure) throw failure;
+        draw(plan[k]);
+        const vf = new VideoFrame(out, { timestamp: Math.round((k * 1e6) / fps), duration: Math.round(1e6 / fps) });
+        enc.encode(vf, { keyFrame: k % (fps * 2) === 0 });
+        vf.close();
+        while (enc.encodeQueueSize > 8) await new Promise((r) => setTimeout(r, 5));
+        if (k % 5 === 0) { onProgress(k / plan.length); await new Promise((r) => setTimeout(r, 0)); }
+      }
+      await enc.flush();
+      if (failure) throw failure;
+      muxer.finalize();
+      onProgress(1);
+      return { blob: new Blob([muxer.target.buffer], { type: "video/mp4" }), ext: "mp4", warning: null };
+    }
+    // ---- MediaRecorder fallback (real time)
+    if (typeof MediaRecorder === "undefined" || !out.captureStream) throw new Error(t("exp.noVideo", lang));
+    const mp4 = MediaRecorder.isTypeSupported("video/mp4;codecs=avc1") ? "video/mp4;codecs=avc1"
+      : MediaRecorder.isTypeSupported("video/mp4") ? "video/mp4" : null;
+    const mime = mp4 || "video/webm";
+    const rec = new MediaRecorder(out.captureStream(fps), { mimeType: mime, videoBitsPerSecond: cfg.bitrate });
+    const chunks = [];
+    rec.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
+    const done = new Promise((res) => { rec.onstop = res; });
+    rec.start();
+    for (let k = 0; k < plan.length; k++) {
+      if (aborted()) break;
+      const t0 = performance.now();
+      draw(plan[k]);
+      if (k % 5 === 0) onProgress(k / plan.length);
+      await new Promise((r) => setTimeout(r, Math.max(0, 1000 / fps - (performance.now() - t0))));
+    }
+    rec.stop();
+    await done;
+    if (aborted()) throw new DOMException("cancelado", "AbortError");
+    onProgress(1);
+    return { blob: new Blob(chunks, { type: mime }), ext: mp4 ? "mp4" : "webm", warning: mp4 ? null : t("exp.webm", lang) };
+  } finally {
+    viewer.endExport();
+    viewer.state = saved;
+  }
 }

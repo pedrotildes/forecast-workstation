@@ -619,6 +619,7 @@ export class Viewer {
 
   // ------------------------------------------------------------------ rendering
   resize() {
+    if (this._export) return;
     const w = this.container.clientWidth || 800, h = this.container.clientHeight || 600;
     this.renderer.setSize(w, h, false);
     this.renderer.domElement.style.width = "100%";
@@ -629,18 +630,20 @@ export class Viewer {
   }
 
   render() {
-    if (this._raf) return;
+    if (this._raf || this._export) return;
     this._raf = requestAnimationFrame(() => {
       this._raf = 0;
       this.renderer.render(this.scene, this.camera);
     });
   }
 
-  // draws the current view at width × height on a new 2-D canvas (exports); axis labels in
-  // the export language, dark on light backgrounds
-  renderTo(width, height, background = "white", lang = this.lang) {
+  // exports: beginExport() sets the renderer to width × height (axis labels in the export
+  // language, dark on light backgrounds), exportFrame() draws the current view onto a 2-D
+  // canvas, endExport() restores the screen view. renderTo() does the three for one image.
+  beginExport(width, height, background = "white", lang = this.lang) {
     const r = this.renderer;
-    const max = Math.min(r.capabilities.maxTextureSize, r.getContext().getParameter(r.getContext().MAX_RENDERBUFFER_SIZE));
+    const gl = r.getContext();
+    const max = Math.min(r.capabilities.maxTextureSize, gl.getParameter(gl.MAX_RENDERBUFFER_SIZE));
     if (width > max || height > max) {
       const e = new Error(t("exp.tooLarge", this.lang, { w: width, h: height, max }));
       e.code = "too_large";
@@ -648,32 +651,52 @@ export class Viewer {
     }
     const size = new THREE.Vector2();
     r.getSize(size);
-    const keep = { lang: this.lang, ink: this.ink };
+    this._export = { size, ratio: r.getPixelRatio(), aspect: this.camera.aspect, lang: this.lang, ink: this.ink,
+      width, height };
     this.lang = lang;
     this.ink = background === "dark" ? INK.light : INK.dark;
     this.buildAxes();
-    const ratio = r.getPixelRatio();
-    const aspect = this.camera.aspect;
     r.setPixelRatio(1);
     r.setSize(width, height, false);
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
     if (background === "transparent") r.setClearColor(0x000000, 0);
     else r.setClearColor(BG[background] ?? BG.white, 1);
-    r.render(this.scene, this.camera);
-    const out = document.createElement("canvas");
-    out.width = width; out.height = height;
-    out.getContext("2d").drawImage(r.domElement, 0, 0);
-    this.lang = keep.lang;
-    this.ink = keep.ink;
+  }
+
+  exportFrame(out = null) {
+    const { width, height } = this._export;
+    if (!out) { out = document.createElement("canvas"); out.width = width; out.height = height; }
+    this.renderer.render(this.scene, this.camera);
+    const ctx = out.getContext("2d");
+    ctx.clearRect(0, 0, width, height);
+    ctx.drawImage(this.renderer.domElement, 0, 0);
+    return out;
+  }
+
+  endExport() {
+    const e = this._export;
+    if (!e) return;
+    this._export = null;
+    const r = this.renderer;
+    this.lang = e.lang;
+    this.ink = e.ink;
     this.buildAxes();
     r.setClearColor(BG.dark, 1);
-    r.setPixelRatio(ratio);
-    r.setSize(size.x, size.y, false);
-    this.camera.aspect = aspect;
+    r.setPixelRatio(e.ratio);
+    r.setSize(e.size.x, e.size.y, false);
+    this.camera.aspect = e.aspect;
     this.camera.updateProjectionMatrix();
     this.render();
-    return out;
+  }
+
+  renderTo(width, height, background = "white", lang = this.lang) {
+    this.beginExport(width, height, background, lang);
+    try {
+      return this.exportFrame();
+    } finally {
+      this.endExport();
+    }
   }
 
   dispose() {
