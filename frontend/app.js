@@ -1165,6 +1165,12 @@ async function export3d(kind) {
       const path = await sv.saveBlob(blob, ex.exportName(S3.viewer, S3.meta, "png"));
       note.textContent = path ? `Imagem ${w}×${h} guardada: ${path}` : "Exportação cancelada.";
     }
+    if (kind === "html") {
+      note.textContent = "A preparar a página…";
+      const blob = await ex.exportHTML(S3.viewer, S3.meta, S3.frames, { lang, scope: $("#s3d-html-scope").value });
+      const path = await sv.saveBlob(blob, ex.exportName(S3.viewer, S3.meta, "html"));
+      note.textContent = path ? `Página (${(blob.size / 1e6).toFixed(1)} MB) guardada: ${path}` : "Exportação cancelada.";
+    }
     if (kind === "video") {
       const [w, h] = $("#s3d-video-size").value.split("x").map(Number);
       const ctrl = new AbortController();
@@ -1366,6 +1372,7 @@ function initCases() {
   $("#s3d-png-size").onchange = (e) => $("#s3d-png-w").classList.toggle("hidden", e.target.value !== "custom");
   $("#s3d-png").onclick = () => export3d("png");
   $("#s3d-video").onclick = () => export3d("video");
+  $("#s3d-html").onclick = () => export3d("html");
   $("#s3d-cancel").onclick = () => { if (S3.exportAbort) S3.exportAbort.abort(); };
   $("#case-region").value = S.cs.region;
   $("#case-region").onchange = (e) => { S.cs.region = e.target.value; show(); };

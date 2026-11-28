@@ -115,3 +115,26 @@ export async function exportVideo(viewer, meta, opts = {}) {
     viewer.state = saved;
   }
 }
+
+// ------------------------------------------------------------------ standalone HTML page
+export async function exportHTML(viewer, meta, frames, { lang = "pt", scope = "all" } = {}) {
+  const { buildPage, MODULES, toBase64 } = await import("fw3d/htmlpage.js");
+  const sources = {};
+  await Promise.all(MODULES.map(async ([spec, path]) => {
+    const r = await fetch(`/static/${path}`);
+    if (!r.ok) throw new Error(`${path}: HTTP ${r.status}`);
+    sources[spec] = await r.text();
+  }));
+  let m = meta, fr = frames, state = viewer.state;
+  if (scope === "current") {
+    const i = viewer.current;
+    m = { ...meta, times: [meta.times[i]] };
+    fr = [frames[i]];
+    state = { ...state, frame: 0 };
+  }
+  const data = { meta: m, lang, state, frames: fr.map((b) => (b ? toBase64(new Uint8Array(b)) : null)) };
+  const title = t("html.title", lang, { event: meta.event.name, model: meta.model.name });
+  const footer = `${meta.event.name} — ${meta.model.name} · ` +
+    t("html.footer", lang, { date: new Date().toISOString().slice(0, 10), src: meta.model.source || meta.model.name });
+  return new Blob([buildPage({ sources, data, lang, title, footer })], { type: "text/html" });
+}
