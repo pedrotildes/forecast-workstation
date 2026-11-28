@@ -108,3 +108,85 @@ def test_load_winds_reads_archive_only(tmp_path, monkeypatch):
             f.unlink()
     with pytest.raises(ValueError):
         tj.load_winds("gfs", times, Domain(-29.0, -1.0, 31.0, 49.0))
+
+
+# ------------------------------------------------------------------ classification
+KX = 111.2 * math.cos(math.radians(40))
+
+
+def _traj(rows):
+    """rows: list of per-parcel lists of (lon, lat, p) for hours 0..H."""
+    H = max(len(r) for r in rows)
+    out = {k: np.full((H, len(rows)), np.nan, np.float32) for k in ("lon", "lat", "p", "z")}
+    for n, r in enumerate(rows):
+        for h, (x, y, p) in enumerate(r):
+            out["lon"][h, n], out["lat"][h, n], out["p"][h, n] = x, y, p
+    out["end"] = np.zeros(len(rows), np.uint8)
+    return out
+
+
+def _centre(H, moving=True):
+    hrs = np.arange(H, dtype=float)
+    return np.full(H, 40.0), -15.0 + (0.05 * hrs if moving else 0 * hrs)
+
+
+def _rot(deg_total, r_km, H, p=900.0):
+    clat, clon = _centre(H)
+    rows = []
+    for h in range(H):
+        th = math.radians(deg_total * h / (H - 1))
+        rows.append((clon[h] + r_km * math.cos(th) / KX, 40 + r_km * math.sin(th) / 111.2, p))
+    return rows
+
+
+def test_classify_synthetic():
+    H = 49
+    clat, clon = _centre(H)
+    wcb = [(clon[h] + 800 / KX, 40.0, max(250.0, 900 - 650 * h / 30)) for h in range(H)]
+    di = [(clon[h] - 500 / KX, 40.0, min(750.0, 300 + 450 * h / 30)) for h in range(H)]
+    far = [(clon[h] + 1800 / KX, 40.0, max(350.0, 900 - 550 * h / 30)) for h in range(H)]
+    tr = _traj([wcb, di, _rot(200, 600, H), _rot(120, 600, H), far])
+    c = tj.classify(tr, clat, clon)
+    assert list(c["wcb"]) == [True, False, False, False, False]
+    assert list(c["di"]) == [False, True, False, False, False]
+    assert list(c["ccb"]) == [False, False, True, False, False]
+
+
+def test_classify_zero_di():
+    H = 49
+    clat, clon = _centre(H)
+    flat = [(clon[h] + 300 / KX, 40.0, 400.0) for h in range(H)]
+    c = tj.classify(_traj([flat, flat]), clat, clon)
+    assert c["di"].sum() == 0 and c["wcb"].sum() == 0
+
+
+def test_centre_unknown_hours_ignored():
+    H = 49
+    clat, clon = _centre(H)
+    clat, clon = clat.copy(), clon.copy()
+    clat[37:] = np.nan
+    clon[37:] = np.nan
+    # 200° in the first 36 h, then the parcel keeps turning while the centre is unknown
+    rows = _rot(200, 600, 37) + _rot(200, 600, 37)[-1:] * 12
+    c = tj.classify(_traj([rows]), clat, clon)
+    assert c["ccb"][0]
+
+
+def test_centre_at_interpolates_and_masks():
+    import datetime as dt
+    track = [{"time": "2026-11-11T00:00:00", "lat": 34.0, "lon": -20.0},
+             {"time": "2026-11-11T06:00:00", "lat": 36.0, "lon": -14.0}]
+    la, lo = tj.centre_at(track, dt.datetime(2026, 11, 10, 21), np.array([0.0, 3.0, 6.0, 9.0, 12.0]))
+    assert np.isnan(la[0]) and abs(la[1] - 34) < 1e-9 and abs(lo[2] + 17) < 1e-9 and np.isnan(la[4])
+
+
+def test_thin_spreads_and_caps():
+    rng = np.random.default_rng(1)
+    dense = np.c_[rng.uniform(-15.9, -15.1, 1000), rng.uniform(40.1, 40.9, 1000), np.full(1000, 900.0)]
+    other = np.c_[np.full(10, -5.5), np.full(10, 46.5), np.full(10, 900.0)]
+    seeds = np.r_[dense, other]
+    mask = np.ones(len(seeds), bool)
+    a = tj.thin(seeds, mask, k=150)
+    assert len(a) <= 150 and (a >= 1000).any()
+    assert np.array_equal(a, tj.thin(seeds, mask, k=150))
+    assert len(tj.thin(seeds, np.zeros(len(seeds), bool))) == 0

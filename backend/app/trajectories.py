@@ -192,3 +192,97 @@ def integrate(W: dict, seeds: np.ndarray, hours: int = 48, dt_h: float = 1.0) ->
     end[(end == 0) & ground] = 2
     return {"lon": lon.astype(np.float32), "lat": lat.astype(np.float32), "p": pp.astype(np.float32),
             "z": zz.astype(np.float32), "end": end}
+
+
+# ------------------------------------------------------------------ airstreams
+WCB_DP = 600.0       # warm conveyor belt: ascent ≥ 600 hPa in ≤ 48 h (Madonna et al., 2014)
+DI_DP = 400.0        # dry intrusion: descent ≥ 400 hPa in ≤ 48 h (Raveh-Rubin, 2017)
+R_SEED = 1500.0      # km from the centre at the release time
+CCB_R = 1000.0       # cold conveyor belt: within 1000 km of the centre …
+CCB_ROT = 180.0      # … turning ≥ 180° cyclonically around it …
+CCB_PMIN = 700.0     # … below 700 hPa …
+CCB_HOURS = 24       # … for the first 24 h
+LOW_P0, HIGH_P0 = 800.0, 500.0
+MAX_SHOWN = 150
+
+
+def centre_at(track: list[dict], t0, hours: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Centre of the system (lat, lon) at t0 + hours, interpolated along the analysed track;
+    NaN outside the tracked interval."""
+    import datetime as dt
+    if not track:
+        n = len(hours)
+        return np.full(n, np.nan), np.full(n, np.nan)
+    th = np.array([(dt.datetime.fromisoformat(p["time"]) - t0).total_seconds() / 3600.0 for p in track])
+    la = np.array([p["lat"] for p in track], float)
+    lo = np.array([p["lon"] for p in track], float)
+    o = np.argsort(th)
+    th, la, lo = th[o], la[o], lo[o]
+    h = np.asarray(hours, float)
+    out = (h < th[0] - 1e-9) | (h > th[-1] + 1e-9)
+    clat = np.interp(h, th, la)
+    clon = np.interp(h, th, lo)
+    clat[out] = np.nan
+    clon[out] = np.nan
+    return clat, clon
+
+
+def _km(lon, lat, clon, clat):
+    kx = 111.2 * np.cos(np.radians((lat + clat) / 2))
+    return (lon - clon) * kx, (lat - clat) * 111.2
+
+
+def classify(tr: dict, clat: np.ndarray, clon: np.ndarray) -> dict:
+    """Boolean masks of the warm conveyor belt, cold conveyor belt and dry intrusion."""
+    lon, lat, p = (np.asarray(tr[k], float) for k in ("lon", "lat", "p"))
+    H = lon.shape[0]
+    clat = np.asarray(clat, float)[:H, None]
+    clon = np.asarray(clon, float)[:H, None]
+    p0 = p[0]
+    dx, dy = _km(lon, lat, clon, clat)
+    dist = np.hypot(dx, dy)
+    d0 = dist[0]
+    near = np.isfinite(d0) & (d0 <= R_SEED)
+    w = min(H, 49)
+    with np.errstate(invalid="ignore"):
+        rise = p0 - np.nanmin(p[:w], axis=0)
+        sink = np.nanmax(p[:w], axis=0) - p0
+    wcb = near & (p0 >= LOW_P0) & (rise >= WCB_DP)
+    di = near & (p0 <= HIGH_P0) & (sink >= DI_DP)
+    # cold conveyor belt: ahead of the moving centre, low, close and turning cyclonically
+    k1 = next((k for k in range(min(6, H - 1), 0, -1) if np.isfinite(clat[k, 0]) and np.isfinite(clat[0, 0])), None)
+    if k1 is None:
+        ahead = np.ones_like(near)
+    else:
+        mx, my = _km(clon[k1, 0], clat[k1, 0], clon[0, 0], clat[0, 0])
+        ahead = (dx[0] * mx + dy[0] * my) >= 0
+    hh = min(H, CCB_HOURS + 1)
+    with np.errstate(invalid="ignore"):
+        good = np.isfinite(dist[:hh]) & (p[:hh] >= CCB_PMIN) & (dist[:hh] <= CCB_R)
+    steady = good.sum(axis=0) >= CCB_HOURS
+    ang = np.arctan2(dy, dx)
+    d = np.diff(ang, axis=0)
+    d = (d + np.pi) % (2 * np.pi) - np.pi
+    rot = np.degrees(np.nansum(d, axis=0))
+    ccb = (np.isfinite(d0) & (d0 <= CCB_R) & (p0 >= LOW_P0) & ahead & steady & (rot >= CCB_ROT) & ~wcb)
+    return {"wcb": wcb, "ccb": ccb, "di": di}
+
+
+def thin(seeds: np.ndarray, mask: np.ndarray, k: int = MAX_SHOWN) -> np.ndarray:
+    """Up to k indices of the selected trajectories, spread over the area: one per 2°×2° cell
+    and layer first, then the rest at random (fixed seed)."""
+    idx = np.where(np.asarray(mask, bool))[0]
+    if len(idx) == 0:
+        return idx
+    rng = np.random.default_rng(0)
+    idx = idx[rng.permutation(len(idx))]
+    s = np.asarray(seeds, float)[idx]
+    cell = (np.floor(s[:, 1] / 2) * 1000 + np.floor(s[:, 0] / 2)) * 2 + (s[:, 2] >= 650)
+    _, first = np.unique(cell, return_index=True)
+    pick = list(idx[np.sort(first)])
+    if len(pick) > k:
+        return np.sort(rng.choice(pick, k, replace=False))
+    rest = np.setdiff1d(idx, pick)
+    if len(rest):
+        pick += list(rng.choice(rest, min(k - len(pick), len(rest)), replace=False))
+    return np.sort(np.array(pick, int))
