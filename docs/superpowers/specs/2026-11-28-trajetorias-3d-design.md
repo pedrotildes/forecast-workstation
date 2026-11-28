@@ -20,6 +20,7 @@ Os destinatários são os mesmos do Modelo 3D: aulas, a app e a comunidade cient
 - **Só dados do arquivo**: sem downloads novos (análises de 6 em 6 h; ERA5 de 3 em 3 h).
 - **Visualização C**: linhas finas sempre visíveis e, em cada uma, uma partícula com rasto que avança ao ritmo da animação no tempo.
 - **Cálculo no servidor, em Python**: a opção 1 entre três consideradas (ver «Abordagens»).
+- **Intrusão seca com o critério da literatura (400 hPa)**, mesmo que na Charles quase não apareça; nesse caso, «0 de N» com explicação.
 
 ## Objetivos
 
@@ -30,7 +31,8 @@ Os destinatários são os mesmos do Modelo 3D: aulas, a app e a comunidade cient
 2. **Identificação automática das três correntes**, com critérios da literatura simplificados para a aula e indicados na explicação:
    - **Quente (WCB):** parte abaixo de 800 hPa, a menos de 1500 km do centro, e sobe pelo menos 600 hPa em 48 h ou menos (Madonna et al., 2014).
    - **Intrusão seca (DI):** parte acima de 500 hPa, a menos de 1500 km do centro, e desce pelo menos 400 hPa em 48 h ou menos (Raveh-Rubin, 2017).
-   - **Fria (CCB):** parte abaixo de 800 hPa, a menos de 1500 km do centro, do lado para onde o centro se desloca. Fica abaixo de 700 hPa durante pelo menos 24 h e roda pelo menos 90° à volta do centro, no sentido ciclónico. Não é também quente.
+   - **Fria (CCB):** parte abaixo de 800 hPa, a menos de 1000 km do centro, do lado para onde o centro se desloca. Fica abaixo de 700 hPa durante pelo menos 24 h, sempre a menos de 1000 km do centro, e roda pelo menos 180° à volta do centro, no sentido ciclónico. Não é também quente. (Com 90° e 1500 km, o centro a andar mais depressa do que o ar baixo fazia «rodar» 36% das sementes da Charles; com 180° ficam ~2000.)
+   - **Sem intrusão seca:** se nenhuma trajetória cumprir o critério da intrusão seca, mostra-se «0 de N» e uma nota a explicar que esta depressão quase não teve intrusão seca. É o caso da Charles, que era subtropical: 6 no GFS, 0 no ECMWF e no AIFS. O limiar de 400 hPa não é aligeirado (decisão do utilizador).
 3. **Uma vista nova «Correntes de ar»**, a sétima, com explicação em PT e EN para a aula. Inclui o chão, a costa, as isóbaras e as três correntes com cores próprias: vermelho para a quente, azul para a fria, castanho para a intrusão seca.
 4. **Linhas e partículas (opção C):**
    - as linhas finas mostram a trajetória inteira;
@@ -39,6 +41,7 @@ Os destinatários são os mesmos do Modelo 3D: aulas, a app e a comunidade cient
 5. **Hora de partida escolhida na vista.**
    - Uma lista das análises permite escolher a partida.
    - Por omissão, 24 h antes da hora de referência do sistema, ajustada para haver pelo menos 36 h de dados depois. Assim as 48 h ficam centradas no momento mais interessante.
+   - Só são oferecidas horas em que o centro do sistema é conhecido (trajetória analisada) e com pelo menos 36 h de análises depois, dentro da janela do evento (`scene_times`, como na versão 1.6.0). Os critérios que usam o centro (distância, rotação) só são avaliados nas horas em que o centro é conhecido.
 6. **Controlo nas camadas:** ligar e desligar cada corrente e escolher quantas trajetórias se veem.
 7. **Animação mais fina com as trajetórias visíveis.**
    - A animação avança de hora a hora e as partículas andam continuamente.
@@ -69,7 +72,8 @@ Os destinatários são os mesmos do Modelo 3D: aulas, a app e a comunidade cient
 
 - **Arquivo da Charles:**
   - GFS com 23 níveis, ECMWF e AIFS com 13; todos têm u, v, ω (w), gh e sp no passo 0 de cada corrida de 6 em 6 h;
-  - vai de 10/11 00Z a 12/11 18Z (66 h), na área 24–52° N, 42° W–14° E;
+  - a janela do evento (`scene_times`) vai de 10/11 06Z a 12/11 12Z (54 h, 10 análises), na área 24–52° N, 42° W–14° E;
+  - um protótipo do revisor (Heun, passo de 1 h) calculou 30–43 mil sementes em 2–3 s;
   - ICON-EU incompleto.
 - **ERA5:** Kristin, Leslie e Ophelia têm todos os níveis de 3 em 3 h (passos 0 e +3), com 27 níveis.
 - **Leitura só do arquivo:** `archive.load_field(model_id, run, step, key, domain)` não usa a rede.
