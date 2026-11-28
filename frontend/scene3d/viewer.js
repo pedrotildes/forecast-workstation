@@ -5,9 +5,9 @@
 // and scaled along z by the vertical exaggeration — changing it never rebuilds meshes.
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/OrbitControls.js";
-import { contourLines } from "fw3d/marching.js";
+import { contourLines, marchingCubes } from "fw3d/marching.js";
 import { t } from "fw3d/i18n.js";
-import { DEFAULTS } from "fw3d/views.js";
+import { DEFAULTS, LAYERS, VIEWS } from "fw3d/views.js";
 
 const KM_DEG = 111.2;
 const TOP_KM = 16;
@@ -17,6 +17,14 @@ const BG = { dark: 0x0b0d11, white: 0xffffff };
 const TERRAIN = [[0, [79, 121, 66]], [400, [138, 154, 91]], [900, [181, 155, 106]], [1800, [150, 120, 90]],
   [2800, [232, 232, 232]]];
 const SEA = [35, 65, 90];
+// temperature anomaly (K), diverging; height of the 2 PVU surface (km), sequential
+export const TANOM_RAMP = [[-6, [33, 102, 172]], [-3, [103, 169, 207]], [-1, [209, 229, 240]], [0, [247, 247, 247]],
+  [1, [253, 219, 199]], [3, [239, 138, 98]], [6, [178, 24, 43]]];
+export const HEIGHT_RAMP = [[4, [68, 1, 84]], [7, [59, 82, 139]], [9, [33, 145, 140]], [11, [94, 201, 98]],
+  [14, [253, 231, 37]]];
+const ISO_IDS = LAYERS.filter((l) => l.kind === "iso").map((l) => l.id);
+const LAYER = Object.fromEntries(LAYERS.map((l) => [l.id, l]));
+const CACHE_MAX = 160;
 
 function ramp(stops, v) {
   if (v <= stops[0][0]) return stops[0][1];
@@ -67,7 +75,11 @@ export class Viewer {
     this.frames = [];
     this.current = -1;
     this.view = null;
-    this.layers = { terrain: { visible: true }, coast: { visible: true }, isobars: { visible: true } };
+    this.layers = {};
+    for (const l of LAYERS) {
+      this.layers[l.id] = { visible: false, iso: l.iso, opacity: l.opacity, level: l.kind === "arrows" ? DEFAULTS.arrowsLevel : undefined };
+    }
+    this.cache = new Map();             // "frame|layer|iso" → BufferGeometry
     this.cameraId = "oblique";
     this.onchange = null;
 
@@ -89,7 +101,7 @@ export class Viewer {
     this.world.scale.z = this.exaggeration;
     this.scene.add(this.world);
     this.groups = {};
-    for (const id of ["terrain", "coast", "isobars", "box"]) {
+    for (const id of ["terrain", "coast", "isobars", "box", "sheets", "arrows", ...ISO_IDS]) {
       this.groups[id] = new THREE.Group();
       this.world.add(this.groups[id]);
     }
@@ -114,12 +126,14 @@ export class Viewer {
     this.frames = new Array(meta.times.length).fill(null);
     this.current = -1;
     this.grid = null;
+    this.clearCache();
+    if (!this.view) this.applyView("geral", { silent: true });
     const b = meta.box;
     this.lat0 = (b.lat0 + b.lat1) / 2;
     this.lon0 = (b.lon0 + b.lon1) / 2;
     this.kx = KM_DEG * Math.cos(this.lat0 * Math.PI / 180);
     this.extent = { x0: this.X(b.lon0), x1: this.X(b.lon1), y0: this.Y(b.lat0), y1: this.Y(b.lat1) };
-    for (const id of ["terrain", "coast", "isobars", "box"]) this.clear(id);
+    for (const id of Object.keys(this.groups)) this.clear(id);
     this.buildCoast();
     this.buildBox();
     this.buildAxes();
@@ -140,6 +154,7 @@ export class Viewer {
     this.frames[i] = frame;
     if (!this.grid) this.buildGrid(frame);
     if (this.current === i) this.showFrame(i);
+    this.schedulePrecompute();
   }
 
   buildGrid(frame) {
@@ -269,6 +284,10 @@ export class Viewer {
     const f = this.frames[i];
     if (!f) return;
     this.buildIsobars(f);
+    this.buildSheets(f);
+    this.buildArrows(f);
+    for (const id of ISO_IDS) this.buildIso(id);
+    this.applyVisibility();
     this.updateBadge();
     this.render();
     if (this.onchange) this.onchange();
@@ -295,6 +314,236 @@ export class Viewer {
     this.groups.isobars.visible = this.layers.isobars.visible;
   }
 
+
+  // ------------------------------------------------------------------ layers
+  applyView(id, { silent = false } = {}) {
+    const v = VIEWS.find((x) => x.id === id) || VIEWS[0];
+    this.view = v.id;
+    for (const l of LAYERS) {
+      const on = v.layers[l.id];
+      this.layers[l.id] = { visible: !!on, iso: l.iso, opacity: l.opacity,
+        level: l.kind === "arrows" ? (on && on.level) || DEFAULTS.arrowsLevel : undefined };
+    }
+    if (silent) return;
+    this.setCamera(v.camera);
+    this.refresh();
+  }
+
+  setLayer(id, patch) {
+    Object.assign(this.layers[id], patch);
+    this.refresh(id);
+  }
+
+  refresh(id) {
+    const f = this.frames[this.current];
+    if (f) {
+      if (!id || id === "sheets") this.buildSheets(f);
+      if (!id || id === "arrows") this.buildArrows(f);
+      for (const k of ISO_IDS) if (!id || id === k) this.buildIso(k);
+    }
+    this.applyVisibility();
+    this.updateBadge();
+    this.render();
+    this.schedulePrecompute();
+    if (this.onchange) this.onchange();
+  }
+
+  applyVisibility() {
+    for (const [id, g] of Object.entries(this.groups)) {
+      if (id === "box") continue;
+      g.visible = !!this.layers[id]?.visible && this.available(id);
+    }
+  }
+
+  available(id) {
+    const l = LAYER[id];
+    const f = this.frames[this.current] || this.frames.find((x) => x);
+    if (!l || !f) return true;
+    if (l.kind === "iso") return f.fields.has(l.field);
+    if (l.kind === "sheets" || l.kind === "arrows") return (f.header.sheets || []).length > 0;
+    if (l.kind === "isobars") return f.fields.has("msl");
+    return true;
+  }
+
+  layerInfo() {
+    return LAYERS.map((l) => ({ id: l.id, kind: l.kind, visible: this.layers[l.id].visible, iso: this.layers[l.id].iso,
+      opacity: this.layers[l.id].opacity, level: this.layers[l.id].level, unit: l.unit, min: l.min, max: l.max,
+      step: l.step, labelKey: l.labelKey, available: this.available(l.id) }));
+  }
+
+  legend(lang = this.lang) {
+    const out = [];
+    for (const l of LAYERS) {
+      const st = this.layers[l.id];
+      if (!st.visible || !this.available(l.id)) continue;
+      const v = Math.abs(st.iso) < 1 ? String(st.iso).replace(".", lang === "pt" ? "," : ".") : st.iso;
+      if (l.kind === "sheets") out.push({ label: t("legend.tanom", lang), ramp: TANOM_RAMP });
+      else if (l.kind === "iso" && l.colorBy === "height") {
+        out.push({ label: t(l.labelKey, lang, { v }), color: "#21918c" });
+        out.push({ label: t("legend.height", lang), ramp: HEIGHT_RAMP });
+      } else if (l.kind === "iso") out.push({ label: t(l.labelKey, lang, { v }), color: l.color });
+      else if (l.kind === "arrows") out.push({ label: `${t(l.labelKey, lang)} · ${st.level} hPa`, color: "#ffd166" });
+    }
+    return out;
+  }
+
+  // isosurface geometry of one frame (cached)
+  isoGeometry(i, id) {
+    const l = LAYER[id], st = this.layers[id], f = this.frames[i];
+    if (!f || !this.grid || !f.fields.has(l.field)) return null;
+    const key = `${i}|${id}|${st.iso}`;
+    let geo = this.cache.get(key);
+    if (geo) { this.cache.delete(key); this.cache.set(key, geo); return geo; }     // LRU touch
+    const { nx, ny, nz, xs, ys, zs } = this.grid;
+    const { positions, normals } = marchingCubes(f.fields.get(l.field).data, [nz, ny, nx], st.iso,
+      { x: xs, y: ys, z: zs }, l.sense);
+    geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+    geo.setAttribute("normal", new THREE.BufferAttribute(normals, 3));
+    if (l.colorBy === "height") {
+      const col = new Float32Array(positions.length);
+      for (let p = 0; p < positions.length; p += 3) col.set(ramp(HEIGHT_RAMP, positions[p + 2]).map((c) => c / 255), p);
+      geo.setAttribute("color", new THREE.BufferAttribute(col, 3));
+    }
+    this.cache.set(key, geo);
+    while (this.cache.size > CACHE_MAX) {
+      const [k, g] = this.cache.entries().next().value;
+      this.cache.delete(k);
+      if (!this.groups[k.split("|")[1]]?.children.some((m) => m.geometry === g)) g.dispose();
+    }
+    return geo;
+  }
+
+  clearCache() {
+    for (const g of this.cache.values()) g.dispose();
+    this.cache.clear();
+  }
+
+  buildIso(id) {
+    const g = this.groups[id];
+    for (const c of [...g.children]) { g.remove(c); c.material.dispose(); }   // geometry stays cached
+    const st = this.layers[id];
+    if (!st.visible) return;
+    const geo = this.isoGeometry(this.current, id);
+    if (!geo || !geo.attributes.position.count) return;
+    const l = LAYER[id];
+    const mat = new THREE.MeshPhongMaterial({
+      color: l.colorBy ? 0xffffff : l.color, vertexColors: !!l.colorBy, side: THREE.DoubleSide,
+      transparent: st.opacity < 1, opacity: st.opacity, depthWrite: true, shininess: 25 });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.renderOrder = 2;
+    g.add(mesh);
+  }
+
+  // pre-computes the visible isosurfaces of every loaded frame, one per tick
+  schedulePrecompute() {
+    if (this._pre) return;
+    const step = () => {
+      this._pre = 0;
+      for (let i = 0; i < this.frames.length; i++) {
+        if (!this.frames[i]) continue;
+        for (const id of ISO_IDS) {
+          const st = this.layers[id];
+          if (!st.visible || this.cache.has(`${i}|${id}|${st.iso}`) || !this.frames[i].fields.has(LAYER[id].field)) continue;
+          this.isoGeometry(i, id);
+          this._pre = setTimeout(step, 0);
+          return;
+        }
+      }
+    };
+    this._pre = setTimeout(step, 0);
+  }
+
+  // isobaric surfaces at the height of the geopotential; the deviation from the mean of each
+  // latitude row is amplified by the deformation factor (×1 = true geometry), so the large-scale
+  // north–south slope stays at true scale and only the local dips and rises are enlarged.
+  // A surface never goes below the relief.
+  sheetZ(gh) {
+    const { nx, ny } = this.grid;
+    const z = new Float32Array(nx * ny);
+    for (let j = 0; j < ny; j++) {
+      let sum = 0, n = 0;
+      for (let i = 0; i < nx; i++) { const v = gh[j * nx + i]; if (!Number.isNaN(v)) { sum += v; n++; } }
+      const mean = n ? sum / n : 0;
+      for (let i = 0; i < nx; i++) {
+        const q = j * nx + i, v = gh[q];
+        const zz = (Number.isNaN(v) ? mean : mean + (v - mean) * this.deformation) / 1000;
+        const floor = (Number.isNaN(this.terrain[q]) ? 0 : this.terrain[q]) / 1000 + 0.05;
+        z[q] = Math.max(zz, floor);
+      }
+    }
+    return z;
+  }
+
+  buildSheets(f) {
+    this.clear("sheets");
+    if (!this.grid || !this.layers.sheets.visible) return;
+    const { nx, ny, xs, ys } = this.grid;
+    this._sheetZ = {};
+    for (const p of f.header.sheets || []) {
+      const gh = f.fields.get(`gh_${p}`), ta = f.fields.get(`tanom_${p}`);
+      if (!gh) continue;
+      const z = this.sheetZ(gh.data);
+      this._sheetZ[p] = z;
+      const pos = new Float32Array(nx * ny * 3), col = new Float32Array(nx * ny * 3);
+      for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+        const q = j * nx + i;
+        pos.set([xs[i], ys[j], z[q]], q * 3);
+        const a = ta ? ta.data[q] : 0;
+        col.set(ramp(TANOM_RAMP, Number.isNaN(a) ? 0 : a).map((c) => c / 255), q * 3);
+      }
+      const idx = [];
+      for (let j = 0; j < ny - 1; j++) for (let i = 0; i < nx - 1; i++) {
+        const a = j * nx + i, b = a + 1, c = a + nx, d = c + 1;
+        idx.push(a, b, d, a, d, c);
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+      geo.setAttribute("color", new THREE.BufferAttribute(col, 3));
+      geo.setIndex(idx);
+      geo.computeVertexNormals();
+      const mesh = new THREE.Mesh(geo, new THREE.MeshPhongMaterial({ vertexColors: true, side: THREE.DoubleSide,
+        transparent: true, opacity: 0.88, shininess: 15 }));
+      mesh.renderOrder = 1;
+      this.groups.sheets.add(mesh);
+      // level name at the west edge
+      const s = label(`${p} hPa`, { height: (this.extent.y1 - this.extent.y0) / 40, color: "#ffffff", bg: "rgba(11,13,17,.55)" });
+      const jm = Math.floor(ny / 2);
+      s.position.set(xs[0], ys[jm], z[jm * nx]);
+      s.scale.z = 1;
+      s.userData.fixed = true;
+      this.groups.sheets.add(s);
+    }
+  }
+
+  buildArrows(f) {
+    this.clear("arrows");
+    const st = this.layers.arrows;
+    if (!this.grid || !st.visible) return;
+    const p = (f.header.sheets || []).includes(st.level) ? st.level : (f.header.sheets || [])[0];
+    const u = f.fields.get(`u_${p}`), v = f.fields.get(`v_${p}`), gh = f.fields.get(`gh_${p}`);
+    if (!u || !v || !gh) return;
+    const z = this.layers.sheets.visible && this._sheetZ?.[p] ? this._sheetZ[p] : Float32Array.from(gh.data, (x) => x / 1000);
+    const { nx, ny, xs, ys } = this.grid;
+    const k = 3, scale = 3.2;          // every 3rd point (~1.5°); 3.2 km per m/s
+    const pts = [];
+    for (let j = 1; j < ny - 1; j += k) for (let i = 1; i < nx - 1; i += k) {
+      const q = j * nx + i;
+      const uu = u.data[q], vv = v.data[q];
+      if (Number.isNaN(uu) || Number.isNaN(vv)) continue;
+      const x0 = xs[i], y0 = ys[j], z0 = z[q] + 0.15;
+      const x1 = x0 + uu * scale, y1 = y0 + vv * scale;
+      pts.push(x0, y0, z0, x1, y1, z0);
+      const a = Math.atan2(vv, uu), hlen = Math.hypot(uu, vv) * scale * 0.3;
+      for (const da of [2.6, -2.6]) pts.push(x1, y1, z0, x1 + hlen * Math.cos(a + da), y1 + hlen * Math.sin(a + da), z0);
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.Float32BufferAttribute(pts, 3));
+    const lines = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ color: 0xffd166 }));
+    lines.renderOrder = 3;
+    this.groups.arrows.add(lines);
+  }
+
   // ------------------------------------------------------------------ view controls
   setExaggeration(x) {
     this.exaggeration = x;
@@ -307,6 +556,8 @@ export class Viewer {
 
   setDeformation(x) {
     this.deformation = x;
+    const f = this.frames[this.current];
+    if (f) { this.buildSheets(f); this.buildArrows(f); }
     this.updateBadge();
     this.render();
     if (this.onchange) this.onchange();

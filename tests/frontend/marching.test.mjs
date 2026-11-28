@@ -71,3 +71,17 @@ test("contourLines: circle at the right radius, NaN cells skipped", () => {
   v.fill(NaN);
   assert.equal(contourLines(v, [n, n], 5, { x: range(n), y: range(n) }).length, 0);
 });
+
+test("triangle winding agrees with the outward normal (front faces point out)", () => {
+  const { v, dims, coords, c } = sphere();
+  const { positions: P } = marchingCubes(v, dims, 8, coords, "below");
+  let bad = 0;
+  for (let p = 0; p < P.length; p += 9) {
+    const ax = P[p + 3] - P[p], ay = P[p + 4] - P[p + 1], az = P[p + 5] - P[p + 2];
+    const bx = P[p + 6] - P[p], by = P[p + 7] - P[p + 1], bz = P[p + 8] - P[p + 2];
+    const nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx;
+    const cx = (P[p] + P[p + 3] + P[p + 6]) / 3 - c, cy = (P[p + 1] + P[p + 4] + P[p + 7]) / 3 - c, cz = (P[p + 2] + P[p + 5] + P[p + 8]) / 3 - c;
+    if (nx * cx + ny * cy + nz * cz < 0) bad++;
+  }
+  assert.equal(bad, 0, `${bad} of ${P.length / 9} triangles wound inwards`);
+});

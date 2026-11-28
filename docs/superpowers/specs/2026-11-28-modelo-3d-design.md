@@ -32,7 +32,8 @@ Consequências que guiam o resto:
    - **Estrutura geral:** chão com isóbaras da pressão ao nível do mar e linha de costa;
      superfícies isobáricas 850, 500 e 300 hPa à altura do geopotencial, coloridas pela
      anomalia de temperatura. A deformação destas superfícies (desvio da altura em relação à
-     média do nível na caixa) é **ampliada por um fator próprio, declarado** (por omissão ×20,
+     média de cada latitude no mesmo nível, como na anomalia de temperatura; a inclinação
+     norte–sul de grande escala fica à escala real) é **ampliada por um fator próprio, declarado** (por omissão ×20,
      ajustável, ×1 = geometria real), porque mesmo com 50× o afundamento de uma depressão
      como a Charles (55–75 m aos 850 hPa, 10–30 m aos 500 hPa, crista aos 300 hPa por ser de
      núcleo quente) não se veria. O fator aparece no ecrã e em todas as exportações.

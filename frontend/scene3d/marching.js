@@ -70,6 +70,23 @@ export function marchingCubes(values, dims, iso, coords, sense = "above") {
     len += 3;
   };
 
+  // makes the last triangle's winding agree with its (outward) vertex normals, so that
+  // front faces point out of the selected region (double-sided materials rely on it)
+  const orient = () => {
+    const p = len - 9;
+    const ax = pos[p + 3] - pos[p], ay = pos[p + 4] - pos[p + 1], az = pos[p + 5] - pos[p + 2];
+    const bx = pos[p + 6] - pos[p], by = pos[p + 7] - pos[p + 1], bz = pos[p + 8] - pos[p + 2];
+    const fx = ay * bz - az * by, fy = az * bx - ax * bz, fz = ax * by - ay * bx;
+    const sx = nor[p] + nor[p + 3] + nor[p + 6], sy = nor[p + 1] + nor[p + 4] + nor[p + 7];
+    const sz = nor[p + 2] + nor[p + 5] + nor[p + 8];
+    if (fx * sx + fy * sy + fz * sz < 0) {
+      for (let k = 0; k < 3; k++) {
+        let tmp = pos[p + 3 + k]; pos[p + 3 + k] = pos[p + 6 + k]; pos[p + 6 + k] = tmp;
+        tmp = nor[p + 3 + k]; nor[p + 3 + k] = nor[p + 6 + k]; nor[p + 6 + k] = tmp;
+      }
+    }
+  };
+
   const off = CORNERS.map(([di, dj, dk]) => dk * nxy + dj * nx + di);
   const idx = new Int32Array(8);
   const ins = new Int32Array(4), out = new Int32Array(4);
@@ -89,12 +106,12 @@ export function marchingCubes(values, dims, iso, coords, sense = "above") {
         }
         if (ni === 0 || ni === 4) continue;
         if (ni === 1) {
-          vertex(ins[0], out[0]); vertex(ins[0], out[1]); vertex(ins[0], out[2]);
+          vertex(ins[0], out[0]); vertex(ins[0], out[1]); vertex(ins[0], out[2]); orient();
         } else if (ni === 3) {
-          vertex(ins[0], out[0]); vertex(ins[1], out[0]); vertex(ins[2], out[0]);
+          vertex(ins[0], out[0]); vertex(ins[1], out[0]); vertex(ins[2], out[0]); orient();
         } else {     // two in, two out: a quad split in two triangles
-          vertex(ins[0], out[0]); vertex(ins[0], out[1]); vertex(ins[1], out[0]);
-          vertex(ins[1], out[0]); vertex(ins[0], out[1]); vertex(ins[1], out[1]);
+          vertex(ins[0], out[0]); vertex(ins[0], out[1]); vertex(ins[1], out[0]); orient();
+          vertex(ins[1], out[0]); vertex(ins[0], out[1]); vertex(ins[1], out[1]); orient();
         }
       }
     }
