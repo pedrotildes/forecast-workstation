@@ -156,8 +156,9 @@ Decisões minhas (a confirmar na leitura):
   16 km). Assim as isossuperfícies, as superfícies isobáricas (à altura do geopotencial) e o
   relevo (em metros) ficam todos na mesma geometria. O eixo é em km; os níveis de pressão
   aparecem como referência aproximada da atmosfera padrão.
-- **Relevo e solo:** orografia do GFS para todos os modelos (do arquivo do evento, ou de um
-  campo fixo do GFS se o evento não a tiver); o que fica abaixo do relevo fica vazio.
+- **Relevo e solo:** orografia do GFS para todos os modelos, a partir do arquivo do evento.
+  Em eventos sem GFS no arquivo (só ERA5), o relevo é estimado pela pressão à superfície
+  (fórmula hipsométrica), sem novos downloads. O que fica abaixo do relevo fica vazio.
 - **Resolução enviada à interface:** ~0,5° na horizontal (alisado antes de decimar), para
   caber em memória e manter a fluidez.
 
