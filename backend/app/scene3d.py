@@ -135,3 +135,107 @@ def decode_frame(b: bytes) -> tuple[dict, dict]:
         a[q == _NAN_Q] = np.nan
         out[f["name"]] = a
     return head, out
+
+
+# ------------------------------------------------------------------ one instant
+def _regrid(f, lats, lons) -> np.ndarray:
+    """Bilinear resampling of a Field onto (lats, lons)."""
+    from scipy.ndimage import map_coordinates
+    fl_lats, fl_lons = np.asarray(f.lats, float), np.asarray(f.lons, float)
+    if len(fl_lats) == len(lats) and len(fl_lons) == len(lons) and \
+            np.allclose(fl_lats, lats) and np.allclose(fl_lons, lons):
+        return np.asarray(f.values, float)
+    fi = (np.asarray(lats, float) - fl_lats[0]) / (fl_lats[1] - fl_lats[0])
+    fj = (np.asarray(lons, float) - fl_lons[0]) / (fl_lons[1] - fl_lons[0])
+    FI, FJ = np.meshgrid(fi, fj, indexing="ij")
+    return map_coordinates(np.asarray(f.values, float), [FI, FJ], order=1, mode="nearest")
+
+
+async def _one(model, run, step, key, box):
+    from .models import FieldUnavailable
+    try:
+        return (await model.fetch(run, step, [key], box)).get(key)
+    except FieldUnavailable:
+        return None
+
+
+def _gfs_orography(run, box):
+    """GFS orography from the event archive only (static field: any archived run will do)."""
+    from . import archive
+    f = archive.load_field("gfs", run, 0, ("orog", 0), box)
+    if f is not None:
+        return f
+    runs = sorted(archive.archived_runs("gfs"), key=lambda r: abs((r - run).total_seconds()))
+    for r in runs[:6]:
+        f = archive.load_field("gfs", r, 0, ("orog", 0), box)
+        if f is not None:
+            return f
+    return None
+
+
+async def _terrain(model, run, step, box, g) -> np.ndarray:
+    """Surface height (m) on the grid of ``g``: the model's orography, else GFS orography from
+    the event archive, else the hypsometric estimate from msl, sp and T2m."""
+    lats, lons = g["lats"], g["lons"]
+    if model.has("orog"):
+        f = await _one(model, run, step, ("orog", 0), box)
+        if f is not None:
+            return _regrid(f, lats, lons)
+    if model.id != "gfs":
+        f = _gfs_orography(run, box)
+        if f is not None:
+            return _regrid(f, lats, lons)
+    t2m = await _one(model, run, step, ("t2m", 0), box)
+    if t2m is not None and g.get("sp") is not None and g.get("msl") is not None:
+        return terrain_hypsometric(g["msl"], g["sp"], _regrid(t2m, lats, lons))
+    return np.zeros((len(lats), len(lons)))
+
+
+def _frame_bytes(model_id: str, run, step: int, g: dict, terrain: np.ndarray) -> bytes:
+    import datetime as dt
+    from .xsection import _fill_nan, ertel_pv
+    lats, lons = np.asarray(g["lats"], float), np.asarray(g["lons"], float)
+    P = np.asarray(g["levels"], float)
+    T = np.asarray(g["t"], np.float64)
+    U, V = np.asarray(g["u"], np.float64), np.asarray(g["v"], np.float64)
+    dlat = abs(float(lats[1] - lats[0]))
+    # PV as in the cross-sections (fields smoothed to ~0.25° first)
+    sig = max(0.6, 0.25 / dlat)
+    sm = lambda a: gaussian_filter(_fill_nan(a), (0, sig, sig), mode="nearest")  # noqa: E731
+    th = T * (1000.0 / P[:, None, None]) ** 0.2857
+    pv = ertel_pv(sm(U), sm(V), sm(th), P, lats, lons)
+    vol = {"tanom": lat_row_anomaly(T), "pv": pv, "wspd": np.hypot(U, V), "rh": g["rh"]}
+    if g.get("w") is not None:
+        vol["omega"] = g["w"]
+    k = max(1, int(round(GRID_DEG / dlat)))
+    gh = coarsen(g["gh"], k)
+    terr = coarsen(terrain, k)
+    below = Z_LEVELS[:, None, None] < terr[None]
+    arrays = {}
+    for name, a in vol.items():
+        a3 = to_height_grid(coarsen(a, k), gh, Z_LEVELS)
+        a3[below] = np.nan
+        arrays[name] = a3
+    arrays["terrain"] = terr
+    if g.get("msl") is not None:
+        arrays["msl"] = coarsen(g["msl"], k)
+    sheets = [p for p in SHEET_LEVELS if p in P]
+    tan_c, u_c, v_c = coarsen(vol["tanom"], k), coarsen(U, k), coarsen(V, k)
+    for p in sheets:
+        i = int(np.where(P == p)[0][0])
+        arrays[f"gh_{p}"], arrays[f"tanom_{p}"] = gh[i], tan_c[i]
+        arrays[f"u_{p}"], arrays[f"v_{p}"] = u_c[i], v_c[i]
+    header = {"version": SCENE_VERSION, "model": model_id, "run": f"{run:%Y%m%d%H}", "step": int(step),
+              "valid": (run + dt.timedelta(hours=int(step))).isoformat(),
+              "lats": [round(float(x), 4) for x in lats[::k]], "lons": [round(float(x), 4) for x in lons[::k]],
+              "z": [float(z) for z in Z_LEVELS], "sheets": sheets}
+    return encode_frame(header, arrays)
+
+
+async def build_frame(model, run, step: int, box) -> bytes:
+    """FW3D frame of one analysis/forecast step over ``box`` (see the module docstring)."""
+    import asyncio
+    from . import xsection
+    g = await xsection.fetch_grids(model, run, step, box)
+    terrain = await _terrain(model, run, step, box, g)
+    return await asyncio.to_thread(_frame_bytes, model.id, run, step, g, terrain)

@@ -6,6 +6,7 @@ import datetime as dt
 import hashlib
 import json
 import math
+import os
 import re
 from concurrent.futures import ProcessPoolExecutor
 
@@ -285,6 +286,34 @@ async def xsection_png(model: str, run: str, step: int, lat0: float, lon0: float
         return await _xs_render(sec, _xs_meta(kind, title, sub, m.source, a, b))
     return await _cached_png(["xs", model, run, step, round(lat0, 3), round(lon0, 3), round(lat1, 3),
                               round(lon1, 3), kind, a, b], produce)
+
+
+# ---------------------------------------------------------------- 3-D model (FW3D frames)
+@app.get("/api/scene3d/frame.bin")
+async def scene3d_frame(model: str, run: str, step: int, lat0: float, lat1: float, lon0: float,
+                        lon1: float):
+    """One instant of the 3-D model (binary FW3D frame) over the box lat0–lat1, lon0–lon1."""
+    from . import scene3d
+    from .models.base import Domain
+    if not (lat0 < lat1 and lon0 < lon1) or lat1 - lat0 < 4 or lon1 - lon0 < 4:
+        raise HTTPException(400, "caixa inválida: lat0 < lat1, lon0 < lon1 e pelo menos 4° de lado")
+    m = _model(model)
+    r = _parse_run(run)
+    if not m.covers_box(lon0, lon1, lat0, lat1):
+        raise HTTPException(404, m.outside_msg())
+    box = Domain(round(lon0, 2), round(lon1, 2), round(lat0, 2), round(lat1, 2))
+    key = hashlib.sha1(json.dumps([scene3d.SCENE_VERSION, model, run, step, box.tag]).encode()).hexdigest()
+    p = IMG_CACHE / f"s3d_{key}.bin"
+    if not p.exists():
+        try:
+            data = await scene3d.build_frame(m, r, step, box)
+        except FieldUnavailable as e:
+            raise HTTPException(404, str(e)) from None
+        tmp = p.with_suffix(f".{os.getpid()}.tmp")
+        tmp.write_bytes(data)
+        tmp.replace(p)
+    return FileResponse(p, media_type="application/octet-stream",
+                        headers={"Cache-Control": "public, max-age=3600"})
 
 
 # ---------------------------------------------------------------- meteograms

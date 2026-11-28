@@ -62,6 +62,9 @@ jobs:
           curl -sf -o map.png "$B/api/map?model=ecmwf&run=$RUN&step=24&region=iberia&preset=t850"
           curl -sf -o xs.png "$B/api/xsection.png?model=ecmwf&run=$RUN&step=24&lat0=32.65&lon0=-16.91&lat1=38.72&lon1=-9.14&kind=pv"
           python -c "import sys; [sys.exit(f + ' is not a PNG') for f in ('snd.png','map.png','xs.png') if open(f,'rb').read(8) != bytes([137,80,78,71,13,10,26,10])]; print('render OK')"
+          # 3-D model frame (derived fields on the height grid, binary FW3D)
+          curl -sf -o s3d.bin "$B/api/scene3d/frame.bin?model=ecmwf&run=$RUN&step=24&lat0=35&lat1=44&lon0=-10&lon1=4"
+          python -c "import sys; print('3-D frame OK') if open('s3d.bin','rb').read(4) == b'FW3D' else sys.exit('s3d.bin is not a FW3D frame')"
 
       - name: Package (macOS)
         if: runner.os == 'macOS'
