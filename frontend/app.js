@@ -1075,7 +1075,34 @@ window.__s3d = S3;           // inspection from the browser console / tests
 
 function stop3d() {
   if (S3.abort) { S3.abort.abort(); S3.abort = null; }
+  if (S3.trajAbort) { S3.trajAbort.abort(); S3.trajAbort = null; }
   if (S3.controls) S3.controls.stop();            // no animation running behind a hidden view
+}
+
+// airstream trajectories for one release time (computed by the server, cached there)
+async function loadTrajectories(release) {
+  if (!S3.meta || !release) return;
+  const gen = S3.gen, tg = (S3.trajGen = (S3.trajGen || 0) + 1);
+  if (S3.trajAbort) S3.trajAbort.abort();
+  const ctrl = new AbortController();
+  S3.trajAbort = ctrl;
+  const note = $("#s3d-load-note");
+  const before = note.textContent;
+  note.textContent = "A calcular as trajetórias…";
+  try {
+    const r = await fetch(`/api/cases/${S.cs.eid}/scene3d/trajectories?` + qs({ model: S3.meta.model.id,
+      system: S3.meta.system || "", release }), { signal: ctrl.signal });
+    const d = await r.json();
+    if (gen !== S3.gen || tg !== S3.trajGen) return;
+    if (!r.ok) throw new Error(d.detail || r.statusText);
+    S3.traj = d;
+    S3.viewer.setTrajectories(d);
+    S3.controls.refresh();
+    note.textContent = before;
+  } catch (e) {
+    if (e.name === "AbortError" || gen !== S3.gen || tg !== S3.trajGen) return;
+    note.textContent = "Trajetórias: " + e.message;
+  }
 }
 
 // export buttons only while a scene is shown (and not while an export runs)
@@ -1091,6 +1118,7 @@ async function loadCase3d() {
   const note = $("#s3d-load-note");
   // nothing of the previous event/model stays on screen or reaches an export
   S3.meta = null;
+  S3.traj = null;
   enable3dExports(false);
   if (S3.controls) { S3.controls.destroy(); S3.controls = null; }
   if (S3.viewer) S3.viewer.reset();
@@ -1133,11 +1161,18 @@ async function loadCase3d() {
     });
   }
   S3.viewer.current = first;
-  S3.controls = ctl.mountControls(S3.viewer, $("#scene3d"), { lang: "pt", times: meta.times });
+  S3.controls = ctl.mountControls(S3.viewer, $("#scene3d"), { lang: "pt", times: meta.times,
+    releases: meta.releases || [], release: meta.release, onTrajNeeded: loadTrajectories, onRelease: loadTrajectories });
   const queue = [first, ...meta.times.map((_, i) => i).filter((i) => i !== first)];
   let done = 0, failed = 0, shown = false;
   const b = meta.box;
-  const reveal = () => { shown = true; enable3dExports(true); S3.controls.refresh(); };   // availability known now
+  const reveal = () => {                          // availability known now
+    shown = true;
+    enable3dExports(true);
+    S3.controls.refresh();
+    // the view kept from the previous event shows the airstreams: compute them for this one
+    if (["wcb", "ccb", "di"].some((id) => S3.viewer.layers[id] && S3.viewer.layers[id].visible)) loadTrajectories(meta.release);
+  };
   const one = async () => {
     while (queue.length) {
       const i = queue.shift();

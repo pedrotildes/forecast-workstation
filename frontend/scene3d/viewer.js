@@ -25,6 +25,8 @@ export const TANOM_RAMP = [[-6, [33, 102, 172]], [-3, [103, 169, 207]], [-1, [20
 export const HEIGHT_RAMP = [[4, [68, 1, 84]], [7, [59, 82, 139]], [9, [33, 145, 140]], [11, [94, 201, 98]],
   [14, [253, 231, 37]]];
 const ISO_IDS = LAYERS.filter((l) => l.kind === "iso").map((l) => l.id);
+const TRAJ_IDS = LAYERS.filter((l) => l.kind === "traj").map((l) => l.id);
+const TRAIL_H = 6;                       // hours of bright trail behind each parcel
 const LAYER = Object.fromEntries(LAYERS.map((l) => [l.id, l]));
 const CACHE_MAX = 160;
 
@@ -102,7 +104,9 @@ export class Viewer {
     this.world.scale.z = this.exaggeration;
     this.scene.add(this.world);
     this.groups = {};
-    for (const id of ["terrain", "coast", "isobars", "box", "sheets", "arrows", ...ISO_IDS]) {
+    this.traj = null;
+    this.hour = -1;
+    for (const id of ["terrain", "coast", "isobars", "box", "sheets", "arrows", ...ISO_IDS, ...TRAJ_IDS]) {
       this.groups[id] = new THREE.Group();
       this.world.add(this.groups[id]);
     }
@@ -330,6 +334,7 @@ export class Viewer {
     const st = { visible: !!on, iso: l.iso, opacity: l.opacity };
     if (l.kind === "arrows") st.level = (on && on.level) || DEFAULTS.arrowsLevel;
     if (l.kind === "sheets") { st.levels = { 850: true, 500: true, 300: true }; st.opacity = 0.88; }
+    if (l.kind === "traj") st.count = (this.layers[l.id] && this.layers[l.id].count) || DEFAULTS.trajCount;
     return st;
   }
 
@@ -340,6 +345,8 @@ export class Viewer {
     this.current = -1;
     this.grid = null;
     this.clearCache();
+    this.traj = null;
+    this.hour = -1;
     for (const id of Object.keys(this.groups)) this.clear(id);
     for (const c of [...this.axes.children]) { this.axes.remove(c); disposeTree(c); }
     this.badge.textContent = "";
@@ -358,6 +365,7 @@ export class Viewer {
       if (!id || id === "arrows") this.buildArrows(f);
       for (const k of ISO_IDS) if (!id || id === k) this.buildIso(k);
     }
+    for (const k of TRAJ_IDS) if (!id || id === k) this.buildTraj(k);
     this.applyVisibility();
     this.updateBadge();
     this.render();
@@ -379,12 +387,14 @@ export class Viewer {
     if (l.kind === "iso") return f.fields.has(l.field);
     if (l.kind === "sheets" || l.kind === "arrows") return (f.header.sheets || []).length > 0;
     if (l.kind === "isobars") return f.fields.has("msl");
+    if (l.kind === "traj") return !!(this.traj || (this.meta && (this.meta.releases || []).length));
     return true;
   }
 
   layerInfo() {
     return LAYERS.map((l) => ({ id: l.id, kind: l.kind, visible: this.layers[l.id].visible, iso: this.layers[l.id].iso,
       opacity: this.layers[l.id].opacity, level: this.layers[l.id].level, levels: this.layers[l.id].levels,
+      count: this.layers[l.id].count, color: l.color,
       unit: l.unit, min: l.min, max: l.max,
       step: l.step, labelKey: l.labelKey, available: this.available(l.id) }));
   }
@@ -401,8 +411,119 @@ export class Viewer {
         out.push({ label: t("legend.height", lang), ramp: HEIGHT_RAMP });
       } else if (l.kind === "iso") out.push({ label: t(l.labelKey, lang, { v }), color: l.color });
       else if (l.kind === "arrows") out.push({ label: `${t(l.labelKey, lang)} · ${st.level} hPa`, color: "#ffd166" });
+      else if (l.kind === "traj" && this.traj) {
+        const c = this.traj.counts || {};
+        out.push({ label: `${t(l.labelKey, lang)} · ${t("traj.count", lang, { n: c[l.stream] ?? 0, N: c.seeds ?? 0 })}`,
+          color: l.color });
+        if (l.stream === "di" && !(c.di > 0)) out.push({ label: t("traj.noDI", lang), color: "rgba(0,0,0,0)" });
+      }
     }
     return out;
+  }
+
+
+  // ------------------------------------------------------------------ airstream trajectories
+  // data: JSON of /api/cases/{eid}/scene3d/trajectories; pts[k] is the parcel at hour k
+  setTrajectories(data) {
+    this.traj = data;
+    this.hour = -1;
+    for (const id of TRAJ_IDS) this.buildTraj(id);
+    if (data) {
+      const ft = this.meta && this.meta.times[this.current] ? this.meta.times[this.current].time : null;
+      const k = ft ? data.hours.indexOf(ft) : -1;
+      this.setHour(k >= 0 ? k : 0);
+    }
+    this.applyVisibility();
+    this.render();
+    if (this.onchange) this.onchange();
+  }
+
+  trajInfo() {
+    if (!this.traj) return null;
+    const { release, hours, counts, step_h } = this.traj;
+    return { release, hours, counts, step_h };
+  }
+
+  trajVisible() {
+    return !!this.traj && TRAJ_IDS.some((id) => this.layers[id] && this.layers[id].visible);
+  }
+
+  _inBox(lon, lat) {
+    const b = this.meta && this.meta.box;
+    return !b || (lon >= b.lon0 && lon <= b.lon1 && lat >= b.lat0 && lat <= b.lat1);
+  }
+
+  buildTraj(id) {
+    this.clear(id);
+    const l = LAYER[id], st = this.layers[id];
+    if (!this.traj || !st || !st.visible) return;
+    const list = (this.traj.streams[l.stream] || []).slice(0, st.count || DEFAULTS.trajCount);
+    const pts = [];
+    for (const tr of list) {
+      const P = tr.pts;
+      for (let k = 0; k < P.length - 1; k++) {
+        const [a, b] = [P[k], P[k + 1]];
+        if (!this._inBox(a[0], a[1]) || !this._inBox(b[0], b[1])) continue;
+        pts.push(this.X(a[0]), this.Y(a[1]), a[3] / 1000, this.X(b[0]), this.Y(b[1]), b[3] / 1000);
+      }
+    }
+    const g = this.groups[id];
+    const lineGeo = new THREE.BufferGeometry();
+    lineGeo.setAttribute("position", new THREE.Float32BufferAttribute(pts, 3));
+    const lines = new THREE.LineSegments(lineGeo, new THREE.LineBasicMaterial({ color: l.color, transparent: true,
+      opacity: 0.35, depthWrite: false }));
+    lines.renderOrder = 4;
+    g.add(lines);
+    // moving parcels and their trails, updated by setHour()
+    const span = Math.max(this.extent.x1 - this.extent.x0, this.extent.y1 - this.extent.y0);
+    const parcels = new THREE.Points(new THREE.BufferGeometry(), new THREE.PointsMaterial({ color: l.color,
+      size: span / 60, sizeAttenuation: true, depthTest: false }));
+    parcels.renderOrder = 6;
+    parcels.userData.role = "parcels";
+    const trail = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: l.color }));
+    trail.renderOrder = 5;
+    trail.userData.role = "trail";
+    g.add(trail, parcels);
+    g.userData.list = list;
+    this._placeParcels(id);
+  }
+
+  _placeParcels(id) {
+    const g = this.groups[id];
+    const list = g.userData.list;
+    if (!list) return;
+    const h = this.hour;
+    const head = [], trail = [];
+    for (const tr of list) {
+      const P = tr.pts;
+      if (h < 0 || h >= P.length) continue;
+      const c = P[h];
+      if (!this._inBox(c[0], c[1])) continue;
+      head.push(this.X(c[0]), this.Y(c[1]), c[3] / 1000);
+      for (let k = Math.max(0, h - TRAIL_H); k < h; k++) {
+        const [a, b] = [P[k], P[k + 1]];
+        if (!this._inBox(a[0], a[1]) || !this._inBox(b[0], b[1])) continue;
+        trail.push(this.X(a[0]), this.Y(a[1]), a[3] / 1000, this.X(b[0]), this.Y(b[1]), b[3] / 1000);
+      }
+    }
+    for (const o of g.children) {
+      if (o.userData.role === "parcels") o.geometry.setAttribute("position", new THREE.Float32BufferAttribute(head, 3));
+      if (o.userData.role === "trail") o.geometry.setAttribute("position", new THREE.Float32BufferAttribute(trail, 3));
+    }
+  }
+
+  // hour index of the trajectories: parcels move hourly; the fields shown are those of the
+  // latest analysis at or before that hour (never interpolated)
+  setHour(i) {
+    if (!this.traj) return;
+    const n = this.traj.hours.length;
+    this.hour = Math.max(0, Math.min(n - 1, i));
+    const when = this.traj.hours[this.hour];
+    let f = -1;
+    if (this.meta) this.meta.times.forEach((t, k) => { if (t.time <= when && this.frames[k]) f = k; });
+    for (const id of TRAJ_IDS) this._placeParcels(id);
+    if (f >= 0 && f !== this.current) this.showFrame(f);
+    else { this.render(); if (this.onchange) this.onchange(); }
   }
 
   // isosurface geometry of one frame (cached)
@@ -613,7 +734,8 @@ export class Viewer {
 
   get state() {
     return {
-      frame: this.current, view: this.view, exaggeration: this.exaggeration, deformation: this.deformation,
+      frame: this.current, hour: this.hour, view: this.view, exaggeration: this.exaggeration,
+      deformation: this.deformation,
       layers: JSON.parse(JSON.stringify(this.layers)),
       camera: { position: this.camera.position.toArray(), target: this.controls.target.toArray() },
     };
@@ -630,6 +752,8 @@ export class Viewer {
       this.controls.update();
     }
     if (s.frame !== undefined && s.frame >= 0) this.showFrame(s.frame);
+    for (const id of TRAJ_IDS) this.buildTraj(id);
+    if (this.traj && s.hour !== undefined && s.hour >= 0) this.setHour(s.hour);
     this.render();
   }
 
