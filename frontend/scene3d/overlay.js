@@ -11,10 +11,16 @@ export function overlayInfo(viewer, meta, lang) {
   const notes = [t("exag", lang, { n: viewer.exaggeration }) +
     (L.sheets?.visible ? " · " + t("deform", lang, { n: viewer.deformation }) : "")];
   if (L.sheets?.visible || L.warm?.visible || L.cold?.visible) notes.push(t("note.tanom", lang));
+  let subtitle = t("analysis", lang, { t: time });
+  if (viewer.trajVisible && viewer.trajVisible() && viewer.hour >= 0) {
+    const tr = viewer.traj;
+    subtitle = `${fmtTime(tr.hours[viewer.hour], lang)} · ${t("time.fields", lang, { t: time })}`;
+    notes.push(t("traj.release", lang, { t: fmtTime(tr.release, lang) }) + " · " + t("traj.note", lang, { h: tr.step_h }));
+  }
   notes.push(t("note.pref", lang));
   return {
     title: `${meta.event.name} — ${meta.model.name}`,
-    subtitle: t("analysis", lang, { t: time }) + (view ? ` · ${t(view.titleKey, lang)}` : ""),
+    subtitle: subtitle + (view ? ` · ${t(view.titleKey, lang)}` : ""),
     legend: viewer.legend(lang),
     notes,
     source: t("source", lang, { src: meta.model.source || meta.model.name }),

@@ -1238,7 +1238,8 @@ async function export3d(kind) {
     }
     if (kind === "html") {
       note.textContent = "A preparar a página…";
-      const blob = await ex.exportHTML(S3.viewer, S3.meta, S3.frames, { lang, scope: $("#s3d-html-scope").value });
+      const blob = await ex.exportHTML(S3.viewer, S3.meta, S3.frames, { lang, scope: $("#s3d-html-scope").value,
+        trajectories: S3.traj });
       const path = await sv.saveBlob(blob, ex.exportName(S3.viewer, S3.meta, "html"));
       note.textContent = path ? `Página (${(blob.size / 1e6).toFixed(1)} MB) guardada: ${path}` : "Exportação cancelada.";
     }

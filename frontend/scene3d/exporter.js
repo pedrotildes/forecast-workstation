@@ -22,9 +22,13 @@ export async function exportPNG(viewer, meta, { width, height, background = "whi
 
 // ------------------------------------------------------------------ video
 // The sequence of what each video frame shows: an analysis index and a camera angle.
-function videoPlan(viewer, { mode, fps, secondsPerStep, orbitSeconds }) {
+function videoPlan(viewer, { mode, fps, secondsPerStep, orbitSeconds, secondsPerHour }) {
   const plan = [];
-  if (mode === "orbit") {
+  if (mode === "time" && viewer.trajVisible && viewer.trajVisible()) {
+    // airstreams shown: the parcels move hour by hour
+    const per = Math.max(1, Math.round(fps * secondsPerHour));
+    viewer.traj.hours.forEach((_, h) => { for (let k = 0; k < per; k++) plan.push({ hour: h, frame: -1, angle: 0 }); });
+  } else if (mode === "orbit") {
     const n = Math.round(fps * orbitSeconds);
     for (let k = 0; k < n; k++) plan.push({ frame: viewer.current, angle: (k / n) * Math.PI * 2 });
   } else {
@@ -37,18 +41,19 @@ function videoPlan(viewer, { mode, fps, secondsPerStep, orbitSeconds }) {
 const even = (n) => Math.max(2, Math.round(n / 2) * 2);
 
 export async function exportVideo(viewer, meta, opts = {}) {
-  const { mode = "time", fps = 30, secondsPerStep = 1, orbitSeconds = 12, lang = "pt", background = "dark",
-    onProgress = () => {}, signal } = opts;
+  const { mode = "time", fps = 30, secondsPerStep = 1, orbitSeconds = 12, secondsPerHour = 0.25, lang = "pt",
+    background = "dark", onProgress = () => {}, signal } = opts;
   const width = even(opts.width || 1920), height = even(opts.height || 1080);
   const saved = viewer.state;
-  const plan = videoPlan(viewer, { mode, fps, secondsPerStep, orbitSeconds });
+  const plan = videoPlan(viewer, { mode, fps, secondsPerStep, orbitSeconds, secondsPerHour });
   if (!plan.length) throw new Error(t("exp.noVideo", lang));
   const target = viewer.controls.target.clone();
   const start = viewer.camera.position.clone().sub(target);
   const out = document.createElement("canvas");
   out.width = width; out.height = height;
   const draw = (step) => {
-    if (viewer.current !== step.frame) viewer.showFrame(step.frame);
+    if (step.hour !== undefined) { if (viewer.hour !== step.hour) viewer.setHour(step.hour); }
+    else if (viewer.current !== step.frame) viewer.showFrame(step.frame);
     if (mode === "orbit") {
       const c = Math.cos(step.angle), s = Math.sin(step.angle);
       viewer.camera.position.set(target.x + start.x * c - start.z * s, target.y + start.y, target.z + start.x * s + start.z * c);
@@ -119,7 +124,7 @@ export async function exportVideo(viewer, meta, opts = {}) {
 }
 
 // ------------------------------------------------------------------ standalone HTML page
-export async function exportHTML(viewer, meta, frames, { lang = "pt", scope = "all" } = {}) {
+export async function exportHTML(viewer, meta, frames, { lang = "pt", scope = "all", trajectories = null } = {}) {
   const { buildPage, MODULES, toBase64 } = await import("fw3d/htmlpage.js");
   const sources = {};
   await Promise.all(MODULES.map(async ([spec, path]) => {
@@ -134,7 +139,8 @@ export async function exportHTML(viewer, meta, frames, { lang = "pt", scope = "a
     fr = [frames[i]];
     state = { ...state, frame: 0 };
   }
-  const data = { meta: m, lang, state, frames: fr.map((b) => (b ? toBase64(new Uint8Array(b)) : null)) };
+  const data = { meta: m, lang, state, frames: fr.map((b) => (b ? toBase64(new Uint8Array(b)) : null)),
+    trajectories: trajectories && viewer.trajVisible && viewer.trajVisible() ? trajectories : null };
   const title = t("html.title", lang, { event: meta.event.name, model: meta.model.name });
   const footer = `${meta.event.name} — ${meta.model.name} · ` +
     t("html.footer", lang, { date: new Date().toISOString().slice(0, 10), src: meta.model.source || meta.model.name });
