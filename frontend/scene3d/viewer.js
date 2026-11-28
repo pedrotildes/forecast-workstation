@@ -78,9 +78,7 @@ export class Viewer {
     this.current = -1;
     this.view = null;
     this.layers = {};
-    for (const l of LAYERS) {
-      this.layers[l.id] = { visible: false, iso: l.iso, opacity: l.opacity, level: l.kind === "arrows" ? DEFAULTS.arrowsLevel : undefined };
-    }
+    for (const l of LAYERS) this.layers[l.id] = this.defaultLayer(l, false);
     this.cache = new Map();             // "frame|layer|iso" → BufferGeometry
     this.cameraId = "oblique";
     this.ink = INK.light;
@@ -322,14 +320,30 @@ export class Viewer {
   applyView(id, { silent = false } = {}) {
     const v = VIEWS.find((x) => x.id === id) || VIEWS[0];
     this.view = v.id;
-    for (const l of LAYERS) {
-      const on = v.layers[l.id];
-      this.layers[l.id] = { visible: !!on, iso: l.iso, opacity: l.opacity,
-        level: l.kind === "arrows" ? (on && on.level) || DEFAULTS.arrowsLevel : undefined };
-    }
+    for (const l of LAYERS) this.layers[l.id] = this.defaultLayer(l, v.layers[l.id]);
     if (silent) return;
     this.setCamera(v.camera);
     this.refresh();
+  }
+
+  defaultLayer(l, on) {
+    const st = { visible: !!on, iso: l.iso, opacity: l.opacity };
+    if (l.kind === "arrows") st.level = (on && on.level) || DEFAULTS.arrowsLevel;
+    if (l.kind === "sheets") { st.levels = { 850: true, 500: true, 300: true }; st.opacity = 0.88; }
+    return st;
+  }
+
+  // empties the scene (a new event/model is being loaded): nothing of the previous one stays
+  reset() {
+    this.meta = null;
+    this.frames = [];
+    this.current = -1;
+    this.grid = null;
+    this.clearCache();
+    for (const id of Object.keys(this.groups)) this.clear(id);
+    for (const c of [...this.axes.children]) { this.axes.remove(c); disposeTree(c); }
+    this.badge.textContent = "";
+    this.renderer.render(this.scene, this.camera);
   }
 
   setLayer(id, patch) {
@@ -370,7 +384,8 @@ export class Viewer {
 
   layerInfo() {
     return LAYERS.map((l) => ({ id: l.id, kind: l.kind, visible: this.layers[l.id].visible, iso: this.layers[l.id].iso,
-      opacity: this.layers[l.id].opacity, level: this.layers[l.id].level, unit: l.unit, min: l.min, max: l.max,
+      opacity: this.layers[l.id].opacity, level: this.layers[l.id].level, levels: this.layers[l.id].levels,
+      unit: l.unit, min: l.min, max: l.max,
       step: l.step, labelKey: l.labelKey, available: this.available(l.id) }));
   }
 
@@ -483,9 +498,10 @@ export class Viewer {
     if (!this.grid || !this.layers.sheets.visible) return;
     const { nx, ny, xs, ys } = this.grid;
     this._sheetZ = {};
+    const st = this.layers.sheets;
     for (const p of f.header.sheets || []) {
       const gh = f.fields.get(`gh_${p}`), ta = f.fields.get(`tanom_${p}`);
-      if (!gh) continue;
+      if (!gh || (st.levels && st.levels[p] === false)) continue;
       const z = this.sheetZ(gh.data);
       this._sheetZ[p] = z;
       const pos = new Float32Array(nx * ny * 3), col = new Float32Array(nx * ny * 3);
@@ -506,7 +522,7 @@ export class Viewer {
       geo.setIndex(idx);
       geo.computeVertexNormals();
       const mesh = new THREE.Mesh(geo, new THREE.MeshPhongMaterial({ vertexColors: true, side: THREE.DoubleSide,
-        transparent: true, opacity: 0.88, shininess: 15 }));
+        transparent: st.opacity < 1, opacity: st.opacity, shininess: 15 }));
       mesh.renderOrder = 1;
       this.groups.sheets.add(mesh);
       // level name at the west edge

@@ -5,7 +5,7 @@ export const STRINGS = {
   pt: {
     // notes, axes, overlay
     exag: "Exagero vertical ×{n}",
-    deform: "deformação das superfícies isobáricas ×{n}",
+    deform: "deformação das superfícies isobáricas ×{n} (em relação à média de cada latitude)",
     "note.tanom": "Anomalia de temperatura em relação à média de cada latitude",
     "note.pref": "níveis de pressão: atmosfera padrão (aproximado)",
     "axis.km": "km",
@@ -80,7 +80,7 @@ export const STRINGS = {
   },
   en: {
     exag: "Vertical exaggeration ×{n}",
-    deform: "isobaric surface deformation ×{n}",
+    deform: "isobaric surface deformation ×{n} (relative to the mean of each latitude)",
     "note.tanom": "Temperature anomaly relative to the mean of each latitude",
     "note.pref": "pressure levels: standard atmosphere (approximate)",
     "axis.km": "km",

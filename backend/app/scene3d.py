@@ -53,16 +53,31 @@ def coarsen(a: np.ndarray, factor: int) -> np.ndarray:
 
 def to_height_grid(field: np.ndarray, gh: np.ndarray, z: np.ndarray) -> np.ndarray:
     """Resample (level, lat, lon) to (len(z), lat, lon), linearly in height, column by column,
-    with the geopotential height ``gh`` of each level; NaN outside each column's range."""
-    f = np.asarray(field, float)
-    h = np.asarray(gh, float)
+    with the geopotential height ``gh`` of each level; NaN outside each column's range.
+    Interior levels missing from a column are bridged linearly; nothing is extrapolated."""
+    f = np.array(field, float)
+    h = np.array(gh, float)
     if np.nanmean(h[0]) > np.nanmean(h[-1]):          # make height increase with the index
-        f, h = f[::-1], h[::-1]
+        f, h = f[::-1].copy(), h[::-1].copy()
     L = h.shape[0]
+    bad = ~(np.isfinite(h) & np.isfinite(f))
+    if bad.any():
+        h[bad] = np.nan
+        f[bad] = np.nan
+        lev = np.arange(L)
+        for j, i in zip(*np.where(bad.any(axis=0))):
+            ok = ~bad[:, j, i]
+            if ok.sum() < 2:
+                continue
+            inner = (lev > lev[ok][0]) & (lev < lev[ok][-1]) & ~ok
+            h[inner, j, i] = np.interp(lev[inner], lev[ok], h[ok, j, i])
+            f[inner, j, i] = np.interp(lev[inner], lev[ok], f[ok, j, i])
+    idx = np.arange(L)[:, None, None]
     out = np.full((len(z),) + h.shape[1:], np.nan)
     for n, zz in enumerate(np.asarray(z, float)):
-        k = (h <= zz).sum(axis=0) - 1                    # level just below zz
-        top = k == L - 1
+        with np.errstate(invalid="ignore"):
+            k = np.where(h <= zz, idx, -1).max(axis=0)   # last level at or below zz
+        found = k >= 0
         k = np.clip(k, 0, L - 2)
         h0 = np.take_along_axis(h, k[None], 0)[0]
         h1 = np.take_along_axis(h, (k + 1)[None], 0)[0]
@@ -70,9 +85,8 @@ def to_height_grid(field: np.ndarray, gh: np.ndarray, z: np.ndarray) -> np.ndarr
         f1 = np.take_along_axis(f, (k + 1)[None], 0)[0]
         with np.errstate(invalid="ignore", divide="ignore"):
             w = (zz - h0) / (h1 - h0)
-        v = f0 + w * (f1 - f0)
-        ok = (zz >= h[0]) & ((zz <= h[-1]) | ~top) & np.isfinite(w)
-        v[top & (zz == h[-1])] = f[-1][top & (zz == h[-1])]
+            v = f0 + w * (f1 - f0)
+            ok = found & np.isfinite(v) & (w >= 0) & (w <= 1)
         out[n] = np.where(ok, v, np.nan)
     return out
 
@@ -215,7 +229,8 @@ def _frame_bytes(model_id: str, run, step: int, g: dict, terrain: np.ndarray) ->
     for name, a in vol.items():
         a3 = to_height_grid(coarsen(a, k), gh, Z_LEVELS)
         a3[below] = np.nan
-        arrays[name] = a3
+        if np.isfinite(a3).any():                      # a field missing from the archive is left out
+            arrays[name] = a3
     arrays["terrain"] = terr
     if g.get("msl") is not None:
         arrays["msl"] = coarsen(g["msl"], k)
@@ -232,13 +247,24 @@ def _frame_bytes(model_id: str, run, step: int, g: dict, terrain: np.ndarray) ->
     return encode_frame(header, arrays)
 
 
+_BUILD_LOCK = (None, None)          # (event loop, lock): one lock per running loop
+
+
 async def build_frame(model, run, step: int, box) -> bytes:
-    """FW3D frame of one analysis/forecast step over ``box`` (see the module docstring)."""
+    """FW3D frame of one analysis/forecast step over ``box`` (see the module docstring).
+
+    One frame is built at a time: a fine grid (ICON-EU) needs ~0.8 GB while it is computed,
+    and the browser asks for three frames at once."""
     import asyncio
     from . import xsection
-    g = await xsection.fetch_grids(model, run, step, box)
-    terrain = await _terrain(model, run, step, box, g)
-    return await asyncio.to_thread(_frame_bytes, model.id, run, step, g, terrain)
+    global _BUILD_LOCK
+    loop = asyncio.get_running_loop()
+    if _BUILD_LOCK[0] is not loop:
+        _BUILD_LOCK = (loop, asyncio.Lock())
+    async with _BUILD_LOCK[1]:
+        g = await xsection.fetch_grids(model, run, step, box)
+        terrain = await _terrain(model, run, step, box, g)
+        return await asyncio.to_thread(_frame_bytes, model.id, run, step, g, terrain)
 
 
 # ------------------------------------------------------------------ case metadata

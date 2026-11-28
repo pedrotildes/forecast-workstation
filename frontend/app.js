@@ -1075,6 +1075,12 @@ window.__s3d = S3;           // inspection from the browser console / tests
 
 function stop3d() {
   if (S3.abort) { S3.abort.abort(); S3.abort = null; }
+  if (S3.controls) S3.controls.stop();            // no animation running behind a hidden view
+}
+
+// export buttons only while a scene is shown (and not while an export runs)
+function enable3dExports(on) {
+  for (const id of ["#s3d-png", "#s3d-video", "#s3d-html"]) $(id).disabled = !on;
 }
 
 async function loadCase3d() {
@@ -1083,6 +1089,11 @@ async function loadCase3d() {
   const ctrl = new AbortController();
   S3.abort = ctrl;
   const note = $("#s3d-load-note");
+  // nothing of the previous event/model stays on screen or reaches an export
+  S3.meta = null;
+  enable3dExports(false);
+  if (S3.controls) { S3.controls.destroy(); S3.controls = null; }
+  if (S3.viewer) S3.viewer.reset();
   if (!S.cs.eid) return;
   note.textContent = "A preparar o modelo 3D…";
   let mod, fmt, ctl, meta;
@@ -1091,7 +1102,10 @@ async function loadCase3d() {
     const q = { model: S.cs.model, system: S.cs.system3d || "", ...(S3.box || {}) };
     meta = await api(`/api/cases/${S.cs.eid}/scene3d/meta?` + qs(q));
   } catch (e) {
-    if (gen === S3.gen) { note.textContent = ""; status("Erro: " + e.message, "err"); }
+    if (gen !== S3.gen) return;
+    if (S3.box) S3.box = null;                    // an invalid box typed by hand is dropped
+    note.textContent = "Erro: " + e.message;
+    status("Erro: " + e.message, "err");
     return;
   }
   if (gen !== S3.gen) return;
@@ -1101,7 +1115,7 @@ async function loadCase3d() {
   $("#case-system").value = meta.system || "";
   for (const k of ["lat0", "lat1", "lon0", "lon1"]) $(`#s3d-${k}`).value = meta.box[k];
   if (!meta.times.length) {
-    note.textContent = "Este modelo não tem análises com todos os níveis no arquivo do evento.";
+    note.textContent = `${meta.model.name} não tem análises com todos os níveis no arquivo deste evento.`;
     return;
   }
   if (!S3.viewer) S3.viewer = new mod.Viewer($("#scene3d"), { lang: "pt" });
@@ -1119,11 +1133,11 @@ async function loadCase3d() {
     });
   }
   S3.viewer.current = first;
-  if (S3.controls) S3.controls.destroy();
   S3.controls = ctl.mountControls(S3.viewer, $("#scene3d"), { lang: "pt", times: meta.times });
   const queue = [first, ...meta.times.map((_, i) => i).filter((i) => i !== first)];
-  let done = 0, failed = 0;
+  let done = 0, failed = 0, shown = false;
   const b = meta.box;
+  const reveal = () => { shown = true; enable3dExports(true); S3.controls.refresh(); };   // availability known now
   const one = async () => {
     while (queue.length) {
       const i = queue.shift();
@@ -1137,28 +1151,43 @@ async function loadCase3d() {
         S3.frames[i] = buf;
         S3.ok[i] = true;
         S3.controls.setAvailable(i, true);
+        // the starting analysis failed: show the first one that arrives instead
+        if (!shown && S3.ok[S3.viewer.current] === false) S3.viewer.current = i;
         S3.viewer.setFrame(i, fmt.parseFrame(buf));
+        if (!shown && S3.viewer.current === i) reveal();
       } catch (e) {
         if (gen !== S3.gen || e.name === "AbortError") return;
         S3.ok[i] = false;
         S3.controls.setAvailable(i, false);
         failed++;
+        if (!shown && i === S3.viewer.current) {
+          const k = S3.ok.findIndex((x) => x === true);
+          if (k >= 0) { S3.viewer.current = k; S3.viewer.showFrame(k); reveal(); }
+        }
       }
       done++;
       note.textContent = `A carregar análises ${done}/${n}` + (failed ? ` · ${failed} indisponível(eis)` : "");
     }
   };
   await Promise.all([one(), one(), one()]);
-  if (gen !== S3.gen) return;
+  if (gen !== S3.gen || ctrl.signal.aborted) return;
+  S3.controls.refresh();
   note.textContent = `${n - failed} análises de ${meta.model.name} carregadas` + (failed ? ` · ${failed} indisponível(eis)` : "");
   status(`Modelo 3D · ${meta.event.name} · ${meta.model.name}`, "ok");
 }
 
 async function export3d(kind) {
-  if (!S3.viewer || !S3.meta) return;
+  if (!S3.viewer || !S3.meta || S3.exporting) return;
   const note = $("#s3d-exp-note");
   const [ex, sv] = await Promise.all([import("fw3d/exporter.js"), import("fw3d/save.js")]);
   const lang = $("#s3d-lang").value, background = $("#s3d-bg").value;
+  // one export at a time; nothing may change the scene meanwhile
+  const locked = [$("#case-event"), $("#case-model"), $("#case-system"), $("#s3d-apply"), $("#s3d-reset"),
+    ...$$("#case-products button")];
+  S3.exporting = true;
+  if (S3.controls) S3.controls.stop();
+  enable3dExports(false);
+  for (const x of locked) x.disabled = true;
   try {
     if (kind === "png") {
       let [w, h] = $("#s3d-png-size").value.split("x").map(Number);
@@ -1183,7 +1212,6 @@ async function export3d(kind) {
       const ctrl = new AbortController();
       S3.exportAbort = ctrl;
       $("#s3d-cancel").classList.remove("hidden");
-      $("#s3d-video").disabled = true;
       try {
         const r = await ex.exportVideo(S3.viewer, S3.meta, { mode: $("#s3d-video-mode").value, width: w, height: h,
           lang, background: background === "white" ? "white" : "dark", signal: ctrl.signal,
@@ -1193,11 +1221,14 @@ async function export3d(kind) {
       } finally {
         S3.exportAbort = null;
         $("#s3d-cancel").classList.add("hidden");
-        $("#s3d-video").disabled = false;
       }
     }
   } catch (e) {
     note.textContent = e.name === "AbortError" ? "Exportação cancelada." : "Erro: " + e.message;
+  } finally {
+    S3.exporting = false;
+    for (const x of locked) x.disabled = false;
+    enable3dExports(!!S3.meta);
   }
 }
 

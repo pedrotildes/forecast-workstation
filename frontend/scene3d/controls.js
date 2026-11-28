@@ -171,6 +171,22 @@ export function mountControls(viewer, host, opts = {}) {
         s2.append(el("span", "", esc(t("ctl.opacity", lang))), o);
         box.append(s1, s2);
       }
+      if (l.kind === "sheets") {
+        const s1 = el("div", "s3d-sl");
+        for (const p of [850, 500, 300]) {
+          const c = el("input"); c.type = "checkbox"; c.checked = l.levels?.[p] !== false;
+          c.onchange = () => viewer.setLayer("sheets", { levels: { ...l.levels, [p]: c.checked } });
+          const lb = el("label"); lb.style.cssText = "display:inline-flex;gap:3px;align-items:center";
+          lb.append(c, el("span", "", `${p}`));
+          s1.appendChild(lb);
+        }
+        s1.appendChild(el("span", "", "hPa"));
+        const s2 = el("div", "s3d-sl");
+        const o = el("input"); o.type = "range"; o.min = 0.2; o.max = 1; o.step = 0.05; o.value = l.opacity;
+        o.oninput = () => viewer.setLayer("sheets", { opacity: +o.value });
+        s2.append(el("span", "", esc(t("ctl.opacity", lang))), o);
+        box.append(s1, s2);
+      }
       if (l.kind === "arrows") {
         const s1 = el("div", "s3d-sl");
         const sel = el("select");
@@ -275,6 +291,7 @@ export function mountControls(viewer, host, opts = {}) {
   update();
 
   return {
+    stop: stopPlay,
     setTimeIndex(i) { go(i); },
     setAvailable(i, ok) { avail[i] = ok; },
     refresh() { renderLayers(); update(); },

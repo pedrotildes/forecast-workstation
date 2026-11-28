@@ -38,3 +38,8 @@ test("t substitutes variables and falls back to the key", () => {
   assert.equal(t("exag", "en", { n: 50 }), "Vertical exaggeration ×50");
   assert.equal(t("no.such.key", "pt"), "no.such.key");
 });
+
+test("the deformation note states its reference (each latitude's mean)", () => {
+  assert.match(t("deform", "pt", { n: 20 }), /×20.*m[ée]dia de cada latitude/);
+  assert.match(t("deform", "en", { n: 20 }), /×20.*each latitude/);
+});

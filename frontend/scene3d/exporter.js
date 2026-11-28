@@ -47,9 +47,8 @@ export async function exportVideo(viewer, meta, opts = {}) {
   const start = viewer.camera.position.clone().sub(target);
   const out = document.createElement("canvas");
   out.width = width; out.height = height;
-  let shown = -1;
   const draw = (step) => {
-    if (step.frame !== shown) { viewer.showFrame(step.frame); shown = step.frame; }
+    if (viewer.current !== step.frame) viewer.showFrame(step.frame);
     if (mode === "orbit") {
       const c = Math.cos(step.angle), s = Math.sin(step.angle);
       viewer.camera.position.set(target.x + start.x * c - start.z * s, target.y + start.y, target.z + start.x * s + start.z * c);
@@ -59,6 +58,8 @@ export async function exportVideo(viewer, meta, opts = {}) {
     drawOverlay(out.getContext("2d"), width, height, overlayInfo(viewer, meta, lang), background);
   };
   const aborted = () => signal && signal.aborted;
+  const interactive = viewer.controls.enabled;
+  viewer.controls.enabled = false;              // no dragging while the video is recorded
   viewer.beginExport(width, height, background, lang);
   try {
     // ---- WebCodecs (frame-exact H.264)
@@ -112,6 +113,7 @@ export async function exportVideo(viewer, meta, opts = {}) {
     return { blob: new Blob(chunks, { type: mime }), ext: mp4 ? "mp4" : "webm", warning: mp4 ? null : t("exp.webm", lang) };
   } finally {
     viewer.endExport();
+    viewer.controls.enabled = interactive;
     viewer.state = saved;
   }
 }

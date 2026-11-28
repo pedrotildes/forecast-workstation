@@ -1018,9 +1018,15 @@ async def case_scene3d_meta(eid: str, model: str = "gfs", system: str = "",
     sysd = next((s for s in syss if s["name"] == system), syss[0] if syss else None)
     box, track = await scene3d.scene_box(m, ev, sysd)
     if None not in (lat0, lat1, lon0, lon1):
-        if not (lat0 < lat1 and lon0 < lon1) or lat1 - lat0 < 4 or lon1 - lon0 < 4:
-            raise HTTPException(400, "caixa inválida: lat0 < lat1, lon0 < lon1 e pelo menos 4° de lado")
-        box = Domain(lon0, lon1, lat0, lat1)
+        # a box typed by hand is clipped to the archived domain: never new downloads
+        from . import cases
+        cases._use(ev)
+        dom = cases._domain(m)
+        b = Domain(max(lon0, dom.lon0), min(lon1, dom.lon1), max(lat0, dom.lat0), min(lat1, dom.lat1))
+        if not (lat0 < lat1 and lon0 < lon1) or b.lat1 - b.lat0 < 4 or b.lon1 - b.lon0 < 4:
+            raise HTTPException(400, "caixa inválida: lat0 < lat1, lon0 < lon1 e pelo menos 4° de lado dentro "
+                                     f"do domínio arquivado ({dom.lat0:g}–{dom.lat1:g}° N, {dom.lon0:g}–{dom.lon1:g}° E)")
+        box = b
     focus = (sysd or {}).get("focus")
     if not focus and track:
         focus = min(track, key=lambda p: p["p"])["time"]

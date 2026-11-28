@@ -151,3 +151,35 @@ def test_frame_endpoint_cached(monkeypatch, tmp_path):
     assert r1.status_code == r2.status_code == 200
     assert r1.content[:4] == b"FW3D" and r2.content == r1.content
     assert len(calls) == 1
+
+
+def test_all_nan_fields_are_dropped(patched, monkeypatch):
+    async def nan_w(model, run, step, dom):
+        g = _grids(True)
+        g["w"] = np.full_like(g["w"], np.nan)          # ω missing from the archive
+        return g
+    monkeypatch.setattr(xsection, "fetch_grids", nan_w)
+    _, a = _build(StubModel())
+    assert "omega" not in a
+
+
+def test_builds_run_one_at_a_time(patched, monkeypatch):
+    active, peak = [0], [0]
+    real = scene3d._frame_bytes
+
+    def counting(*args):
+        import time
+        active[0] += 1
+        peak[0] = max(peak[0], active[0])
+        time.sleep(0.05)
+        try:
+            return real(*args)
+        finally:
+            active[0] -= 1
+    monkeypatch.setattr(scene3d, "_frame_bytes", counting)
+
+    async def three():
+        await asyncio.gather(*(scene3d.build_frame(StubModel(), RUN, 0, BOX) for _ in range(3)))
+    asyncio.run(three())
+    assert peak[0] == 1
+

@@ -80,3 +80,34 @@ def test_meta_endpoint_unknown_event():
     r = TestClient(app).get("/api/cases/nao-existe/scene3d/meta")
     assert r.status_code == 404
     assert r.json()["detail"] == "evento desconhecido"
+
+
+def _fake_event(monkeypatch):
+    from app import main
+    ev = {"id": "x", "name": "X", "region": "nea", "start": "2026-11-11T00:00", "end": "2026-11-11T06:00"}
+    monkeypatch.setattr(archive, "get_event", lambda eid: ev if eid == "x" else None)
+    monkeypatch.setattr(cases, "_domain", lambda model=None: Domain(-42.0, 14.0, 24.0, 52.0))
+
+    async def no_track(model, ev, system, ref=None):
+        return []
+    monkeypatch.setattr(cases, "track_analysis", no_track)
+    monkeypatch.setattr(scene3d, "coastlines", lambda box: [])
+    return main
+
+
+def test_meta_box_override_is_clipped_to_the_archive(monkeypatch):
+    from fastapi.testclient import TestClient
+    main = _fake_event(monkeypatch)
+    r = TestClient(main.app).get("/api/cases/x/scene3d/meta",
+                                 params={"model": "gfs", "lat0": 20, "lat1": 60, "lon0": -50, "lon1": 140})
+    assert r.status_code == 200
+    assert r.json()["box"] == {"lat0": 24.0, "lat1": 52.0, "lon0": -42.0, "lon1": 14.0}
+
+
+def test_meta_box_override_outside_the_archive_is_rejected(monkeypatch):
+    from fastapi.testclient import TestClient
+    main = _fake_event(monkeypatch)
+    r = TestClient(main.app).get("/api/cases/x/scene3d/meta",
+                                 params={"model": "gfs", "lat0": 51, "lat1": 60, "lon0": -10, "lon1": 0})
+    assert r.status_code == 400
+    assert "caixa" in r.json()["detail"]

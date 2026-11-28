@@ -52,3 +52,12 @@ def test_terrain_hypsometric():
     h = scene3d.terrain_hypsometric(msl, sp, t2m)
     assert abs(h[0]) < 1e-6
     assert abs(h[1] - 1500) < 15
+
+
+def test_to_height_grid_missing_level_no_extrapolation():
+    gh = np.array([100.0, 800.0, np.nan, 3000.0, 5500.0])[:, None, None]
+    field = np.array([1.0, 2.0, np.nan, 4.0, 5.5])[:, None, None]
+    z = np.array([500.0, 2000.0, 5500.0, 6000.0, 8000.0], dtype=np.float32)
+    out = scene3d.to_height_grid(field, gh, z)[:, 0, 0]
+    np.testing.assert_allclose(out[:3], [1 + 400 / 700, 2 + 1200 / 2200 * 2, 5.5], atol=1e-6)
+    assert np.isnan(out[3]) and np.isnan(out[4])        # above the top: no extrapolation
