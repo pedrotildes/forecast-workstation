@@ -239,3 +239,80 @@ async def build_frame(model, run, step: int, box) -> bytes:
     g = await xsection.fetch_grids(model, run, step, box)
     terrain = await _terrain(model, run, step, box, g)
     return await asyncio.to_thread(_frame_bytes, model.id, run, step, g, terrain)
+
+
+# ------------------------------------------------------------------ case metadata
+def _full_levels(model_id: str, run, step: int, minimum: int = 8) -> bool:
+    from . import archive
+    d = archive._path(model_id, run, step, ("t", 500)).parent
+    return d.exists() and sum(1 for _ in d.glob("t_*.npz")) >= minimum
+
+
+def scene_times(model_id: str, ev: dict) -> list[dict]:
+    """Analyses of the event that hold every pressure level: step 0 of each 6-hourly run, plus
+    the intermediate steps archived with all levels (ERA5 +3 h)."""
+    import datetime as dt
+    from . import archive
+    t0 = archive.parse_t(ev["start"])
+    t1 = min(archive.parse_t(ev["end"]), archive._utcnow())
+    t = t0.replace(hour=(t0.hour // 6) * 6, minute=0, second=0, microsecond=0)
+    if t < t0:
+        t += dt.timedelta(hours=6)
+    out = []
+    while t <= t1:
+        steps = archive.archived_steps(model_id, t)
+        for h in range(0, 6):
+            v = t + dt.timedelta(hours=h)
+            if h in steps and v <= t1 and _full_levels(model_id, t, h):
+                out.append({"time": v.isoformat(), "run": f"{t:%Y%m%d%H}", "step": h})
+        t += dt.timedelta(hours=6)
+    return out
+
+
+async def scene_box(model, ev: dict, sysd: dict | None, margin: float = 10.0):
+    """Fixed box for the whole event: the system's analysed track ± ``margin`` degrees, clipped
+    to the archived domain; the whole domain when there is no track."""
+    from . import cases
+    from .models.base import Domain
+    cases._use(ev)
+    dom = cases._domain(model)
+    track = await cases.track_analysis(model, ev, sysd) if sysd else []
+    if not track:
+        return dom, []
+    la = [p["lat"] for p in track]
+    lo = [p["lon"] for p in track]
+    box = Domain(max(dom.lon0, min(lo) - margin), min(dom.lon1, max(lo) + margin),
+                 max(dom.lat0, min(la) - margin), min(dom.lat1, max(la) + margin))
+    if box.lat1 - box.lat0 < 4 or box.lon1 - box.lon0 < 4:
+        return dom, track
+    return box, track
+
+
+def coastlines(box) -> list:
+    """Natural Earth 1:50m coastline clipped to the box, as [[lon, lat], …] polylines."""
+    import cartopy.io.shapereader as shpreader
+    from shapely.geometry import box as sbox
+    clip = sbox(box.lon0, box.lat0, box.lon1, box.lat1)
+    out = []
+    path = shpreader.natural_earth(resolution="50m", category="physical", name="coastline")
+    for geom in shpreader.Reader(path).geometries():
+        if not geom.intersects(clip):
+            continue
+        g = geom.intersection(clip)
+        parts = getattr(g, "geoms", [g])
+        for part in parts:
+            if part.geom_type != "LineString" or len(part.coords) < 2:
+                continue
+            out.append([[round(x, 3), round(y, 3)] for x, y in part.coords])
+    return out
+
+
+def pressure_ref() -> list[dict]:
+    """Standard-atmosphere height (m) of the reference pressure levels (axis labels)."""
+    import math
+
+    def z(p):
+        if p >= 226.32:                                   # troposphere (6.5 K/km)
+            return 44330.8 * (1 - (p / 1013.25) ** 0.190263)
+        return 11000 + RD * 216.65 / G * math.log(226.32 / p)   # isothermal stratosphere
+    return [{"p": p, "z": round(z(p))} for p in (1000, 850, 700, 500, 400, 300, 250, 200, 150, 100)]

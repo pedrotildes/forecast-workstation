@@ -976,6 +976,38 @@ async def case_atcf_landfall(eid: str):
     return await _cached_png(_case_key(ev, "atcf_landfall"), produce)
 
 
+@app.get("/api/cases/{eid}/scene3d/meta")
+async def case_scene3d_meta(eid: str, model: str = "gfs", system: str = "",
+                            lat0: float | None = None, lat1: float | None = None,
+                            lon0: float | None = None, lon1: float | None = None):
+    """Everything the 3-D view needs besides the frames: box, full-level times, track, coast."""
+    from . import scene3d
+    from .cases import systems
+    from .models.base import Domain
+    ev = _case_event(eid)
+    if model not in MODELS:
+        raise HTTPException(400, "modelo desconhecido")
+    m = MODELS[model]
+    syss = systems(ev)
+    sysd = next((s for s in syss if s["name"] == system), syss[0] if syss else None)
+    box, track = await scene3d.scene_box(m, ev, sysd)
+    if None not in (lat0, lat1, lon0, lon1):
+        if not (lat0 < lat1 and lon0 < lon1) or lat1 - lat0 < 4 or lon1 - lon0 < 4:
+            raise HTTPException(400, "caixa inválida: lat0 < lat1, lon0 < lon1 e pelo menos 4° de lado")
+        box = Domain(lon0, lon1, lat0, lat1)
+    focus = (sysd or {}).get("focus")
+    if not focus and track:
+        focus = min(track, key=lambda p: p["p"])["time"]
+    coast = await asyncio.to_thread(scene3d.coastlines, box)
+    return _clean({
+        "event": {"id": ev["id"], "name": ev["name"]},
+        "model": {"id": m.id, "name": m.name, "source": m.source},
+        "system": sysd["name"] if sysd else None, "systems": [s["name"] for s in syss],
+        "box": {"lat0": box.lat0, "lat1": box.lat1, "lon0": box.lon0, "lon1": box.lon1},
+        "times": scene3d.scene_times(model, ev), "track": track, "coast": coast,
+        "p_ref": scene3d.pressure_ref(), "focus": focus})
+
+
 @app.get("/api/cases/{eid}/xtimes")
 async def case_xtimes(eid: str, model: str = "ecmwf"):
     """6-hourly analysis times of the event; ``archived`` when the run's step 0 is archived."""
