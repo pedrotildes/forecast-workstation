@@ -214,6 +214,21 @@ Separador **Casos**, sobre um evento arquivado:
 - **Corte vertical** — os mesmos cortes, sobre as análises arquivadas de 6 em 6 h, incluindo linhas
   «pelo centro» de cada sistema (O→E, S→N, SO→NE, NO→SE; 1600 km) que acompanham o centro
   analisado quando se muda de hora (◀ ▶).
+- **Modelo 3D** — a depressão em três dimensões (Three.js), a partir das análises com todos os
+  níveis de pressão do arquivo (GFS/ECMWF/AIFS de 6 em 6 h; ERA5 de 3 em 3 h), numa caixa fixa
+  para o evento (trajetória do sistema ±10°, editável). O servidor (`app/scene3d.py`) calcula a
+  anomalia de temperatura em relação à média de cada latitude, a vorticidade potencial, a
+  velocidade do vento, a humidade e ω, reamostra para ~0,5° e para uma grelha em altura
+  geométrica (0–16 km, 500 m) e envia cada instante num binário «FW3D» (`/api/scene3d/frame.bin`,
+  com cache em disco). Na interface: seis vistas para a aula com explicação (estrutura geral com
+  as superfícies de 850/500/300 hPa, núcleo quente ou frio, tropopausa dinâmica a 2 PVU, jato,
+  humidade e nuvem, movimento vertical), camadas com isovalores ajustáveis, animação no tempo,
+  exagero vertical (por omissão ×50) e ampliação da deformação das superfícies isobáricas (×20,
+  em relação à média de cada latitude), sempre declarados, e ecrã inteiro. Exportação em PT ou EN:
+  **PNG** até à resolução máxima da placa gráfica, **vídeo MP4** (H.264, animação no tempo ou câmara
+  a rodar) e **página HTML** interativa num só ficheiro, que abre sem a app nem internet. Na app
+  empacotada os ficheiros são guardados com o diálogo «Guardar»; no navegador são descarregados.
+  Three.js 0.169 e mp4-muxer 5.1 estão incluídos em `frontend/vendor/` (licença MIT).
 
 Radiossondas observadas (`app/obs.py`): Univ. Wyoming (BUFR de alta resolução) e, em alternativa,
 NOAA IGRA v2 (ficheiros *year-to-date*, 1–2 dias de atraso), para Lisboa, Funchal, Lajes, Corunha,

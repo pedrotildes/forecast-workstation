@@ -1110,7 +1110,14 @@ async function loadCase3d() {
   const n = meta.times.length;
   S3.frames = new Array(n).fill(null);
   S3.ok = new Array(n).fill(null);
-  const first = Math.max(0, meta.focus ? meta.times.findIndex((t) => t.time === meta.focus) : 0);
+  // start at the analysis nearest to the system's reference time (focus), else the first
+  let first = 0;
+  if (meta.focus) {
+    const f = Date.parse(meta.focus + "Z");
+    meta.times.forEach((t, i) => {
+      if (Math.abs(Date.parse(t.time + "Z") - f) < Math.abs(Date.parse(meta.times[first].time + "Z") - f)) first = i;
+    });
+  }
   S3.viewer.current = first;
   if (S3.controls) S3.controls.destroy();
   S3.controls = ctl.mountControls(S3.viewer, $("#scene3d"), { lang: "pt", times: meta.times });
