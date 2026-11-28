@@ -31,9 +31,29 @@ originais (GRIB2):
   • Eventos históricos (anos anteriores): reanálise ERA5 do ECMWF,
     análises do GFS, radiossondas e, para ciclones tropicais, a trajetória
     observada e as previsões do NHC (onde previam a chegada a terra).
+  • Modelo 3D de uma depressão (Casos): a estrutura da tempestade em
+    três dimensões — superfícies de pressão, núcleo quente ou frio,
+    tropopausa, jato, nuvens e movimento vertical — animada no tempo,
+    com exportação de imagens, vídeo e página interativa (PT ou EN).
 
 IMPORTANTE: a aplicação PRECISA de ligação à Internet para funcionar
 (vai buscar os dados dos modelos, satélite e radar em tempo real).
+
+VERSÃO 1.6.0 (28/11/2026)
+  • Casos → «Modelo 3D»: a depressão em três dimensões, construída com as
+    análises de todos os níveis de pressão do arquivo do evento (GFS,
+    ECMWF, AIFS de 6 em 6 h; ERA5 de 3 em 3 h). Roda-se com o rato,
+    anima-se no tempo e tem seis vistas prontas para a aula, cada uma
+    com uma explicação curta: estrutura geral (superfícies de 850, 500 e
+    300 hPa), núcleo quente ou frio, tropopausa dinâmica (2 PVU), jato,
+    humidade e nuvem, movimento vertical. O exagero vertical e a
+    ampliação da deformação das superfícies estão sempre indicados.
+  • Exportação em português ou inglês: imagem PNG (até 4K e mais),
+    vídeo MP4 da animação ou da câmara a rodar, e página HTML
+    interativa num só ficheiro, que abre sem a aplicação nem Internet.
+    Na aplicação, o ficheiro é guardado onde escolheres.
+  Se já tinhas uma versão anterior, substitui-a por esta (os dados e os
+  eventos arquivados mantêm-se).
 
 VERSÃO 1.5.6 (23/11/2026)
   • Avisos: verificação depois dos eventos. Cada dia é verificado na
