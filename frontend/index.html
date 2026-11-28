@@ -372,6 +372,7 @@
         <button data-p="sounding">Sondagens (radiossonda + modelos)</button>
         <button data-p="meteogram">Meteograma do caso</button>
         <button data-p="xsection">Corte vertical (linha A→B)</button>
+        <button data-p="scene3d">Modelo 3D</button>
         <button data-p="atcf" class="atcf-only">Previsões NHC: trajetórias</button>
         <button data-p="atcf_lf" class="atcf-only">Previsões NHC: chegada a terra</button>
         <button data-p="systems">Sistemas a seguir…</button>
@@ -392,7 +393,7 @@
       <h3>Previsões a comparar</h3>
       <select id="case-fc"></select>
     </section>
-    <section class="case-only" data-p="sequence precip gust meteogram xsection">
+    <section class="case-only" data-p="sequence precip gust meteogram xsection scene3d">
       <h3>Modelo</h3>
       <select id="case-model"></select>
     </section>
@@ -419,6 +420,17 @@
       <div class="preset-list xs-kinds" id="xs-kinds-case"></div>
       <p class="hint">As linhas «pelo centro» acompanham o sistema: ao mudar de hora, o corte volta a passar
       pelo centro analisado nessa hora. ✓ = análise com todos os níveis no arquivo.</p>
+    </section>
+    <section class="case-only" data-p="scene3d">
+      <h3>Sistema</h3>
+      <select id="case-system"></select>
+      <h3>Caixa (graus)</h3>
+      <div class="row s3d-box"><span>lat</span><input id="s3d-lat0" type="number" step="0.5"><span>–</span><input id="s3d-lat1" type="number" step="0.5"></div>
+      <div class="row s3d-box"><span>lon</span><input id="s3d-lon0" type="number" step="0.5"><span>–</span><input id="s3d-lon1" type="number" step="0.5"></div>
+      <div class="row"><button class="small-btn" id="s3d-apply">Aplicar caixa</button><button class="small-btn" id="s3d-reset">Caixa do sistema</button></div>
+      <p class="hint" id="s3d-load-note"></p>
+      <p class="hint">Análises com todos os níveis de pressão do arquivo do evento. A caixa acompanha a trajetória
+      do sistema (±10°); rodar com o rato, aproximar com a roda, deslocar com o botão direito.</p>
     </section>
     <section class="case-only" data-p="atcf">
       <h3>Previsões emitidas</h3>
@@ -448,6 +460,7 @@
     <div id="al-panel" class="ev-panel al-panel hidden"></div>
     <div class="canvas" id="canvas">
       <img id="img" alt="">
+      <div id="scene3d" class="scene3d hidden"></div>
       <div id="grid" class="grid hidden"></div>
       <div class="crosshair hidden" id="crosshair"></div>
       <div class="loader hidden" id="loader"><div class="spin"></div><span id="loadmsg">A carregar…</span>
@@ -491,6 +504,11 @@
     <button class="primary xs-go">Traçar corte</button></div>
   <p class="hint">Clique no mapa pequeno para mudar A e B (alternadamente) ou arraste os marcadores.</p>
 </template>
+<script type="importmap">{"imports": {
+  "three": "/static/vendor/three/three.module.min.js",
+  "three/addons/": "/static/vendor/three/",
+  "mp4-muxer": "/static/vendor/mp4-muxer/mp4-muxer.mjs",
+  "fw3d/": "/static/scene3d/"}}</script>
 <script src="/static/app.js" type="module"></script>
 </body>
 </html>

@@ -218,3 +218,12 @@ textarea { background: var(--panel-2); border: 1px solid var(--line); border-rad
 .al-zoom { position: fixed; inset: 0; background: rgba(0,0,0,.85); display: flex; align-items: center;
   justify-content: center; z-index: 50; cursor: zoom-out; }
 .al-zoom img { max-width: 96vw; max-height: 96vh; background: #fff; }
+
+/* ---------------------------------------------------------------- 3-D model (Casos) */
+.scene3d { position: absolute; inset: 0; background: #0b0d11; overflow: hidden; }
+.scene3d .s3d-canvas { display: block; width: 100%; height: 100%; }
+.s3d-badge { position: absolute; left: 12px; bottom: 10px; padding: 3px 8px; border-radius: 4px;
+  background: rgba(11, 13, 17, .75); color: var(--muted); font-size: 12px; pointer-events: none; }
+.s3d-box { align-items: center; gap: 6px; }
+.s3d-box input { width: 70px; }
+.s3d-box span { color: var(--muted); font-size: 12px; }

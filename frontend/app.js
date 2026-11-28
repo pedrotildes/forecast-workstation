@@ -105,7 +105,7 @@ function xUrls(i = S.x.idx) {
 }
 function caseUrl() {
   const c = S.cs;
-  if (!c.eid || c.product === "systems") return [];
+  if (!c.eid || c.product === "systems" || c.product === "scene3d") return [];
   const ms = c.models.join(",");
   const u = {
     track: ["track.png", { models: ms, fc: c.fc, region: c.region }],
@@ -630,6 +630,7 @@ async function setTab(tab) {
   $$(".tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
   for (const t of ["maps", "sounding", "meteogram", "compare", "extremes", "live", "events", "cases", "alerts"]) $(`#side-${t}`).classList.toggle("hidden", t !== tab);
   $("#canvas").classList.toggle("hidden", tab === "live" || tab === "events" || tab === "alerts");
+  if (tab !== "cases") { $("#scene3d").classList.add("hidden"); stop3d(); }
   $("#ev-panel").classList.toggle("hidden", tab !== "events");
   $("#al-panel").classList.toggle("hidden", tab !== "alerts");
   $("#model-bar").classList.toggle("hidden", tab === "live" || tab === "events" || tab === "cases" || tab === "alerts");
@@ -1055,12 +1056,91 @@ function setCaseProduct(p) {
   S.cs.product = p;
   $$("#case-products button").forEach((b) => b.classList.toggle("on", b.dataset.p === p));
   $$("#side-cases .case-only").forEach((el) => el.classList.toggle("hidden", !el.dataset.p.split(" ").includes(p)));
+  $("#scene3d").classList.toggle("hidden", p !== "scene3d");
+  if (p !== "scene3d") stop3d();
   if (p === "systems") { loadSystems(); $("#img").classList.add("hidden"); return; }
+  if (p === "scene3d") { $("#img").classList.add("hidden"); $("#error").classList.add("hidden"); loadCase3d(); return; }
   $("#img").classList.remove("hidden");
   if (p === "sounding") { loadCaseObs().then(show); return; }
   if (p === "xsection") { loadCaseXs().then(show); return; }
   if (p === "atcf") { loadCaseAtcf().then(show); return; }
   show();
+}
+
+// ------------------------------------------------------------------ 3-D model
+// meta + one binary FW3D frame per analysis (3 requests at a time); a generation counter
+// and an AbortController make sure a later event/model/system never shows stale frames.
+const S3 = { gen: 0, viewer: null, meta: null, frames: [], ok: [], box: null, abort: null };
+window.__s3d = S3;           // inspection from the browser console / tests
+
+function stop3d() {
+  if (S3.abort) { S3.abort.abort(); S3.abort = null; }
+}
+
+async function loadCase3d() {
+  const gen = ++S3.gen;
+  stop3d();
+  const ctrl = new AbortController();
+  S3.abort = ctrl;
+  const note = $("#s3d-load-note");
+  if (!S.cs.eid) return;
+  note.textContent = "A preparar o modelo 3D…";
+  let mod, fmt, meta;
+  try {
+    [mod, fmt] = await Promise.all([import("fw3d/viewer.js"), import("fw3d/format.js")]);
+    const q = { model: S.cs.model, system: S.cs.system3d || "", ...(S3.box || {}) };
+    meta = await api(`/api/cases/${S.cs.eid}/scene3d/meta?` + qs(q));
+  } catch (e) {
+    if (gen === S3.gen) { note.textContent = ""; status("Erro: " + e.message, "err"); }
+    return;
+  }
+  if (gen !== S3.gen) return;
+  $("#case-system").innerHTML = meta.systems.length
+    ? meta.systems.map((n) => `<option value="${esc(n)}">${esc(n)}</option>`).join("")
+    : `<option value="">(sem sistemas)</option>`;
+  $("#case-system").value = meta.system || "";
+  for (const k of ["lat0", "lat1", "lon0", "lon1"]) $(`#s3d-${k}`).value = meta.box[k];
+  if (!meta.times.length) {
+    note.textContent = "Este modelo não tem análises com todos os níveis no arquivo do evento.";
+    return;
+  }
+  if (!S3.viewer) S3.viewer = new mod.Viewer($("#scene3d"), { lang: "pt" });
+  S3.viewer.setScene(meta);
+  S3.meta = meta;
+  const n = meta.times.length;
+  S3.frames = new Array(n).fill(null);
+  S3.ok = new Array(n).fill(null);
+  const first = Math.max(0, meta.focus ? meta.times.findIndex((t) => t.time === meta.focus) : 0);
+  S3.viewer.current = first;
+  const queue = [first, ...meta.times.map((_, i) => i).filter((i) => i !== first)];
+  let done = 0, failed = 0;
+  const b = meta.box;
+  const one = async () => {
+    while (queue.length) {
+      const i = queue.shift();
+      const t = meta.times[i];
+      try {
+        const r = await fetch("/api/scene3d/frame.bin?" + qs({ model: meta.model.id, run: t.run, step: t.step,
+          lat0: b.lat0, lat1: b.lat1, lon0: b.lon0, lon1: b.lon1 }), { signal: ctrl.signal });
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        const buf = await r.arrayBuffer();
+        if (gen !== S3.gen) return;
+        S3.frames[i] = buf;
+        S3.ok[i] = true;
+        S3.viewer.setFrame(i, fmt.parseFrame(buf));
+      } catch (e) {
+        if (gen !== S3.gen || e.name === "AbortError") return;
+        S3.ok[i] = false;
+        failed++;
+      }
+      done++;
+      note.textContent = `A carregar análises ${done}/${n}` + (failed ? ` · ${failed} indisponível(eis)` : "");
+    }
+  };
+  await Promise.all([one(), one(), one()]);
+  if (gen !== S3.gen) return;
+  note.textContent = `${n - failed} análises de ${meta.model.name} carregadas` + (failed ? ` · ${failed} indisponível(eis)` : "");
+  status(`Modelo 3D · ${meta.event.name} · ${meta.model.name}`, "ok");
 }
 
 // ------------------------------------------------------------------ vertical cross-sections
@@ -1219,15 +1299,25 @@ function initCases() {
     if (!sel.length) { cb.checked = true; return; }
     S.cs.models = sel; show();
   });
-  $("#case-event").onchange = (e) => { S.cs.eid = e.target.value; applyCaseEvent(); setCaseProduct(S.cs.product); };
+  $("#case-event").onchange = (e) => {
+    S.cs.eid = e.target.value; S.cs.system3d = ""; S3.box = null; applyCaseEvent(); setCaseProduct(S.cs.product);
+  };
   $("#case-atcf-base").onchange = (e) => { S.cs.atcfBase = e.target.value; show(); };
   $$("#case-products button").forEach((b) => b.onclick = () => setCaseProduct(b.dataset.p));
   $("#case-fc").onchange = (e) => { S.cs.fc = e.target.value; show(); };
   $("#case-model").onchange = async (e) => {
     S.cs.model = e.target.value;
     if (S.cs.product === "xsection") await loadCaseXs();
+    if (S.cs.product === "scene3d") { S3.box = null; loadCase3d(); return; }
     show();
   };
+  $("#case-system").onchange = (e) => { S.cs.system3d = e.target.value; S3.box = null; loadCase3d(); };
+  $("#s3d-apply").onclick = () => {
+    const v = ["lat0", "lat1", "lon0", "lon1"].map((k) => +$(`#s3d-${k}`).value);
+    S3.box = { lat0: v[0], lat1: v[1], lon0: v[2], lon1: v[3] };
+    loadCase3d();
+  };
+  $("#s3d-reset").onclick = () => { S3.box = null; loadCase3d(); };
   $("#case-region").value = S.cs.region;
   $("#case-region").onchange = (e) => { S.cs.region = e.target.value; show(); };
   $("#case-every").onchange = (e) => { S.cs.every = +e.target.value; show(); };
