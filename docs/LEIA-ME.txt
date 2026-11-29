@@ -33,11 +33,27 @@ originais (GRIB2):
     observada e as previsões do NHC (onde previam a chegada a terra).
   • Modelo 3D de uma depressão (Casos): a estrutura da tempestade em
     três dimensões — superfícies de pressão, núcleo quente ou frio,
-    tropopausa, jato, nuvens e movimento vertical — animada no tempo,
-    com exportação de imagens, vídeo e página interativa (PT ou EN).
+    tropopausa, jato, nuvens, movimento vertical e correntes de ar
+    (trajetórias) — animada no tempo, com exportação de imagens, vídeo
+    e página interativa (PT ou EN).
 
 IMPORTANTE: a aplicação PRECISA de ligação à Internet para funcionar
 (vai buscar os dados dos modelos, satélite e radar em tempo real).
+
+VERSÃO 1.7.0 (29/11/2026)
+  • Modelo 3D → nova vista «Correntes de ar»: as trajetórias das
+    parcelas de ar calculadas com o vento do arquivo do evento (sem
+    novos descarregamentos), a partir de uma hora de partida à escolha,
+    durante 48 h. São identificadas automaticamente as três correntes
+    da depressão: a corrente quente (sobe pelo menos 600 hPa), a
+    corrente fria (gira em volta do centro, em baixo) e a intrusão seca
+    (desce pelo menos 400 hPa). Linhas finas sempre visíveis e
+    partículas que se movem hora a hora com um rasto; a legenda diz
+    quantas trajetórias de cada corrente foram encontradas.
+  • As exportações (PNG, vídeo MP4 e página HTML) incluem as correntes
+    quando estão visíveis.
+  Se já tinhas uma versão anterior, substitui-a por esta (os dados e os
+  eventos arquivados mantêm-se).
 
 VERSÃO 1.6.0 (28/11/2026)
   • Casos → «Modelo 3D»: a depressão em três dimensões, construída com as
