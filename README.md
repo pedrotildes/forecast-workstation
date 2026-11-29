@@ -229,6 +229,15 @@ Separador **Casos**, sobre um evento arquivado:
   a rodar) e **página HTML** interativa num só ficheiro, que abre sem a app nem internet. Na app
   empacotada os ficheiros são guardados com o diálogo «Guardar»; no navegador são descarregados.
   Three.js 0.169 e mp4-muxer 5.1 estão incluídos em `frontend/vendor/` (licença MIT).
+- **Correntes de ar (trajetórias 3D)** — vista «Correntes de ar» do Modelo 3D: trajetórias de 48 h
+  calculadas no servidor (`app/trajectories.py`) só com o vento do arquivo (u, v, ω das análises
+  com todos os níveis; Heun, passo de 1 h), a partir de dezenas de milhares de sementes à volta do
+  centro do sistema, e classificadas em corrente transportadora quente (sobe ≥ 600 hPa), corrente
+  fria (abaixo de 700 hPa, roda ≥ 180° à volta do centro a menos de 1000 km) e intrusão seca
+  (desce ≥ 400 hPa). Linhas finas e partículas com rasto que avançam de hora a hora (os campos
+  mostrados são os da última análise); escolha da hora de partida, contagens «n de N» e nota
+  quando uma corrente não aparece. Pedido `/api/cases/{eid}/scene3d/trajectories` (em cache).
+  Entram nas exportações PNG, MP4 e HTML.
 
 Radiossondas observadas (`app/obs.py`): Univ. Wyoming (BUFR de alta resolução) e, em alternativa,
 NOAA IGRA v2 (ficheiros *year-to-date*, 1–2 dias de atraso), para Lisboa, Funchal, Lajes, Corunha,

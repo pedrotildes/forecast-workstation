@@ -41,7 +41,7 @@ const CSS = `
 .s3d-sw { width: 12px; height: 12px; border-radius: 3px; display: inline-block; flex: none; border: 1px solid rgba(255,255,255,.25); }
 .s3d-time { position: absolute; left: 50%; transform: translateX(-50%); bottom: 10px; display: flex; align-items: center; gap: 8px; padding: 6px 10px; width: min(640px, calc(100% - 20px)); }
 .s3d-time input[type=range] { flex: 1; accent-color: #4cc2ff; }
-.s3d-time .s3d-t { min-width: 150px; text-align: center; font-weight: 600; }
+.s3d-time .s3d-t { min-width: 150px; text-align: center; font-weight: 600; white-space: nowrap; }
 .s3d-ticks { position: absolute; left: 0; right: 0; bottom: 2px; height: 3px; pointer-events: none; }
 .s3d-legend { position: absolute; right: 10px; bottom: 58px; padding: 7px 10px; max-width: 300px; }
 .s3d-legend div { display: flex; align-items: center; gap: 7px; margin: 2px 0; }
@@ -81,6 +81,9 @@ export function fmtTime(iso, lang) {
 export function mountControls(viewer, host, opts = {}) {
   injectCss();
   const lang = opts.lang || "pt";
+  const TRAJ = new Set(["wcb", "ccb", "di"]);
+  let release = opts.release || null;
+  const needTraj = () => { if (!viewer.traj && opts.onTrajNeeded) opts.onTrajNeeded(release); };
   const times = opts.times || [];
   const avail = times.map((x) => (x.available === undefined ? null : x.available));
   const ui = el("div", "s3d-ui");
@@ -95,7 +98,11 @@ export function mountControls(viewer, host, opts = {}) {
   for (const v of VIEWS) {
     const b = el("button", "", esc(t(v.titleKey, lang)));
     b.dataset.v = v.id;
-    b.onclick = () => { viewer.applyView(v.id); renderLayers(); };
+    b.onclick = () => {
+      viewer.applyView(v.id);
+      if (Object.keys(v.layers).some((id) => TRAJ.has(id))) needTraj();
+      renderLayers();
+    };
     views.appendChild(b);
   }
   left.appendChild(views);
@@ -153,7 +160,11 @@ export function mountControls(viewer, host, opts = {}) {
       const lab = el("label");
       const cb = el("input");
       cb.type = "checkbox"; cb.checked = l.visible; cb.disabled = !l.available;
-      cb.onchange = () => { viewer.setLayer(l.id, { visible: cb.checked }); renderLayers(); };
+      cb.onchange = () => {
+        viewer.setLayer(l.id, { visible: cb.checked });
+        if (cb.checked && l.kind === "traj") needTraj();
+        renderLayers();
+      };
       const txt = el("span", "", esc(t(l.labelKey, lang, { v: fmtVal(l.iso) })) +
         (l.available ? "" : ` <small>(${esc(t("layer.unavailable", lang))})</small>`));
       lab.append(cb, txt);
@@ -199,6 +210,20 @@ export function mountControls(viewer, host, opts = {}) {
       panel.appendChild(box);
     }
     // vertical scale
+    if ((opts.releases || []).length) {
+      panel.appendChild(el("h5", "", esc(t("view.correntes.title", lang))));
+      const r1 = el("div", "s3d-range");
+      const sel = el("select", "s3d-release");
+      for (const iso of opts.releases) sel.appendChild(Object.assign(el("option", "", esc(fmtTime(iso, lang))), { value: iso }));
+      sel.value = release;
+      sel.onchange = () => { release = sel.value; if (opts.onRelease) opts.onRelease(release); };
+      r1.append(el("span", "", esc(t("ctl.release", lang))), sel);
+      panel.appendChild(r1);
+      const cnt = (viewer.layerInfo().find((x) => x.kind === "traj") || {}).count || 60;
+      panel.appendChild(el("div", "", `<small>${esc(t("ctl.trajCount", lang))}</small>`));
+      panel.appendChild(range(10, 150, 10, cnt, (n) => { for (const id of TRAJ) viewer.setLayer(id, { count: n }); },
+        (n) => `${n}`));
+    }
     panel.appendChild(el("h5", "", esc(t("ctl.exag", lang))));
     panel.appendChild(range(10, 150, 5, viewer.exaggeration, (v) => viewer.setExaggeration(v), (v) => `×${v}`));
     panel.appendChild(el("h5", "", esc(t("ctl.deform", lang))));
@@ -235,10 +260,13 @@ export function mountControls(viewer, host, opts = {}) {
   const slider = el("input"); slider.type = "range"; slider.min = 0; slider.max = Math.max(0, times.length - 1); slider.step = 1;
   const label = el("span", "s3d-t");
   bar.append(bPrev, bPlay, bNext, slider, label);
-  if (times.length > 1) ui.appendChild(bar);
+  if (times.length > 1 || (opts.releases || []).length) ui.appendChild(bar);
 
   const loaded = (i) => !!viewer.frames[i] && avail[i] !== false;
   const go = (i) => { if (loaded(i)) viewer.showFrame(i); };
+  const hourly = () => viewer.trajVisible && viewer.trajVisible();
+  const nHours = () => (viewer.traj ? viewer.traj.hours.length : 0);
+  const stepHour = (d) => viewer.setHour((viewer.hour + d + nHours()) % nHours());
   const nextLoaded = (from, dir) => {
     for (let k = 1; k <= times.length; k++) {
       const i = (from + dir * k + times.length * 2) % times.length;
@@ -246,10 +274,11 @@ export function mountControls(viewer, host, opts = {}) {
     }
     return from;
   };
-  bPrev.onclick = () => go(nextLoaded(viewer.current, -1));
-  bNext.onclick = () => go(nextLoaded(viewer.current, 1));
+  bPrev.onclick = () => (hourly() ? stepHour(-1) : go(nextLoaded(viewer.current, -1)));
+  bNext.onclick = () => (hourly() ? stepHour(1) : go(nextLoaded(viewer.current, 1)));
   slider.oninput = () => {
     const i = +slider.value;
+    if (hourly()) { viewer.setHour(i); return; }
     if (loaded(i)) go(i); else label.textContent = `${fmtTime(times[i].time, lang)} · ${t("ctl.unavailable", lang)}`;
   };
   let timer = null;
@@ -257,7 +286,7 @@ export function mountControls(viewer, host, opts = {}) {
   bPlay.onclick = () => {
     if (timer) { stopPlay(); return; }
     bPlay.textContent = "❚❚"; bPlay.title = t("ctl.pause", lang);
-    timer = setInterval(() => go(nextLoaded(viewer.current, 1)), 1000);
+    timer = setInterval(() => (hourly() ? stepHour(1) : go(nextLoaded(viewer.current, 1))), hourly() ? 250 : 1000);
   };
 
   function update() {
@@ -266,7 +295,13 @@ export function mountControls(viewer, host, opts = {}) {
     capH.textContent = v ? t(v.titleKey, lang) : "";
     capP.textContent = v ? t(v.captionKey, lang) : "";
     const i = viewer.current;
-    if (i >= 0 && times[i]) {
+    if (hourly() && viewer.hour >= 0) {
+      slider.max = nHours() - 1;
+      slider.value = viewer.hour;
+      const fieldT = times[i] ? fmtTime(times[i].time, lang) : "";
+      label.textContent = `${fmtTime(viewer.traj.hours[viewer.hour], lang)} · ${t("time.fields", lang, { t: fieldT })}`;
+    } else if (i >= 0 && times[i]) {
+      slider.max = Math.max(0, times.length - 1);
       slider.value = i;
       label.textContent = fmtTime(times[i].time, lang);
     }

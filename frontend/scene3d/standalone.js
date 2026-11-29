@@ -12,8 +12,11 @@ const viewer = new Viewer(host, { lang: data.lang });
 viewer.setScene(data.meta);
 viewer.current = data.state.frame;
 const times = data.meta.times.map((t, i) => ({ ...t, available: !!data.frames[i] }));
-const controls = mountControls(viewer, host, { lang: data.lang, times });
+const tr = data.trajectories;
+const controls = mountControls(viewer, host, { lang: data.lang, times, releases: tr ? [tr.release] : [],
+  release: tr ? tr.release : null });
 data.frames.forEach((f, i) => { if (f) viewer.setFrame(i, parseFrame(buf(f))); });
+if (tr) viewer.setTrajectories(tr);
 viewer.state = data.state;
 controls.refresh();
 window.__fw3d = viewer;

@@ -1,6 +1,6 @@
 // Layers and ready-made teaching views of the 3-D model. Pure module: no imports.
 
-export const DEFAULTS = { exaggeration: 50, deformation: 20, arrowsLevel: 300 };
+export const DEFAULTS = { exaggeration: 50, deformation: 20, arrowsLevel: 300, trajCount: 60 };
 
 // isosurfaces: field of the FW3D frame, value, which side is selected, colour, opacity
 export const LAYERS = [
@@ -21,6 +21,9 @@ export const LAYERS = [
     unit: "unit.pct", labelKey: "layer.cloud", min: 60, max: 100, step: 1 },
   { id: "ascent", kind: "iso", field: "omega", iso: -0.5, sense: "below", color: "#1a9850", opacity: 0.6,
     unit: "unit.Pas", labelKey: "layer.ascent", min: -3, max: -0.1, step: 0.1 },
+  { id: "wcb", kind: "traj", stream: "wcb", color: "#d7301f", labelKey: "layer.traj.wcb" },
+  { id: "ccb", kind: "traj", stream: "ccb", color: "#2c7fb8", labelKey: "layer.traj.ccb" },
+  { id: "di", kind: "traj", stream: "di", color: "#8c510a", labelKey: "layer.traj.di" },
   { id: "descent", kind: "iso", field: "omega", iso: 0.3, sense: "above", color: "#e66101", opacity: 0.5,
     unit: "unit.Pas", labelKey: "layer.descent", min: 0.1, max: 2, step: 0.1 },
 ];
@@ -38,4 +41,6 @@ export const VIEWS = [
     layers: { terrain: true, cloud: true, coast: true, isobars: true } },
   { id: "vertical", titleKey: "view.vertical.title", captionKey: "view.vertical.caption", camera: "oblique",
     layers: { terrain: true, ascent: true, descent: true, coast: true } },
+  { id: "correntes", titleKey: "view.correntes.title", captionKey: "view.correntes.caption", camera: "oblique",
+    layers: { terrain: true, coast: true, isobars: true, wcb: true, ccb: true, di: true } },
 ];

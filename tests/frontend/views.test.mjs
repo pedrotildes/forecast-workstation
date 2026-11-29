@@ -11,7 +11,7 @@ test("pt and en have the same keys", () => {
 
 test("views reference existing layers and strings", () => {
   const ids = new Set(LAYERS.map((l) => l.id));
-  assert.deepEqual(VIEWS.map((v) => v.id), ["geral", "nucleo", "tropopausa", "jato", "nuvem", "vertical"]);
+  assert.deepEqual(VIEWS.map((v) => v.id), ["geral", "nucleo", "tropopausa", "jato", "nuvem", "vertical", "correntes"]);
   for (const v of VIEWS) {
     for (const id of Object.keys(v.layers)) assert.ok(ids.has(id), `${v.id} → ${id}`);
     assert.ok(STRINGS.pt[v.captionKey], v.captionKey);
@@ -30,7 +30,7 @@ test("isosurface layers carry the design values", () => {
   assert.deepEqual([by.cloud.field, by.cloud.iso], ["rh", 90]);
   assert.deepEqual([by.ascent.field, by.ascent.iso, by.ascent.sense], ["omega", -0.5, "below"]);
   assert.deepEqual([by.descent.field, by.descent.iso, by.descent.sense], ["omega", 0.3, "above"]);
-  assert.deepEqual(DEFAULTS, { exaggeration: 50, deformation: 20, arrowsLevel: 300 });
+  assert.deepEqual(DEFAULTS, { exaggeration: 50, deformation: 20, arrowsLevel: 300, trajCount: 60 });
 });
 
 test("t substitutes variables and falls back to the key", () => {
@@ -42,4 +42,18 @@ test("t substitutes variables and falls back to the key", () => {
 test("the deformation note states its reference (each latitude's mean)", () => {
   assert.match(t("deform", "pt", { n: 20 }), /×20.*m[ée]dia de cada latitude/);
   assert.match(t("deform", "en", { n: 20 }), /×20.*each latitude/);
+});
+
+test("airstream layers and the «Correntes de ar» view", () => {
+  const by = Object.fromEntries(LAYERS.map((l) => [l.id, l]));
+  assert.deepEqual(["wcb", "ccb", "di"].map((id) => [by[id].kind, by[id].stream, by[id].color]),
+    [["traj", "wcb", "#d7301f"], ["traj", "ccb", "#2c7fb8"], ["traj", "di", "#8c510a"]]);
+  const v = VIEWS.find((x) => x.id === "correntes");
+  assert.deepEqual(Object.keys(v.layers).sort(), ["ccb", "coast", "di", "isobars", "terrain", "wcb"]);
+  for (const k of ["traj.count", "traj.noDI", "traj.note", "traj.release", "ctl.release", "ctl.trajCount", "time.fields"]) {
+    assert.ok(STRINGS.pt[k] && STRINGS.en[k], k);
+  }
+  const s = t("traj.count", "pt", { n: 0, N: 12000 });
+  assert.ok(s.includes("0") && s.includes("12000"));
+  assert.match(t("traj.note", "pt", { h: 6 }), /6/);
 });
