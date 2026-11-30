@@ -21,6 +21,15 @@ def _local_xy(lat0=45.0, lon0=-10.0):
     return x, y
 
 
+def _sph_xy(lat0=45.0, lon0=-10.0):
+    """X, Y such that (−ω·Y, ω·X) has vorticity exactly 2ω and (−D·X, −D·Y) divergence exactly
+    −2D on the sphere (spherical operators with the tanφ/R terms)."""
+    phi, phi0 = np.radians(LA), np.radians(lat0)
+    X = R * np.cos(phi) * np.radians(LO - lon0)
+    Y = R * (np.sin(phi) - np.sin(phi0)) / np.cos(phi)
+    return X, Y
+
+
 def _interior(a, n=4):
     return a[n:-n, n:-n]
 
@@ -28,7 +37,7 @@ def _interior(a, n=4):
 # ------------------------------------------------------------------ Task 1: kinematics
 def test_rel_vorticity_solid_rotation():
     w0 = 1e-5
-    x, y = _local_xy()
+    x, y = _sph_xy()
     z = dynamics.rel_vorticity(-w0 * y, w0 * x, LATS, LONS)
     near = np.hypot(x, y) < 300e3
     np.testing.assert_allclose(z[near], 2 * w0, rtol=0.02)
@@ -144,7 +153,7 @@ def test_ivt_ignores_levels_below_ground():
 
 def test_mfc_sign():
     D = 1e-5
-    x, y = _local_xy()
+    x, y = _sph_xy()
     mfc = dynamics.moisture_flux_convergence(np.full_like(LA, 0.008), -D * x, -D * y, LATS, LONS)
     assert (_interior(mfc) > 0).all()
     np.testing.assert_allclose(_interior(mfc), 0.008 * 2 * D * 1000 * 43200, rtol=0.05)

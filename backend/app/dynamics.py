@@ -3,35 +3,56 @@
 Thin wrappers around :mod:`metpy.calc` for the 2-D (lat, lon) and 3-D (level, lat, lon)
 numpy arrays the rest of the application uses: SI inputs (m/s, K, geopotential height in m,
 pressure in hPa), latitudes and longitudes ascending, and plain numpy arrays out in the units
-each function names. Grid spacings come from :func:`metpy.calc.lat_lon_grid_deltas`.
+each function names. Derivatives use MetPy's nominal lat/lon spacings with the geographic CRS,
+so the spherical map-factor terms are included.
 """
 from __future__ import annotations
 
+import inspect
 from functools import lru_cache
 
 import metpy.calc as mpcalc
 import numpy as np
+from metpy.calc.tools import nominal_lat_lon_grid_deltas
 from metpy.units import units
+from pyproj import CRS
 from scipy.ndimage import gaussian_filter
 
 G = 9.80665
 TROPICS = 10.0          # |lat| below which geostrophic quantities are masked
+_CRS = CRS("EPSG:4326")
 
 
 # ------------------------------------------------------------------ grid
 @lru_cache(maxsize=32)
-def _deltas(ny, nx, la0, la1, lo0, lo1):
+def _grid(ny, nx, la0, la1, lo0, lo1):
     lats = np.linspace(la0, la1, ny)
     lons = np.linspace(lo0, lo1, nx)
-    dx, dy = mpcalc.lat_lon_grid_deltas(lons, lats)
-    return dx, dy
+    LA, LO = np.meshgrid(lats, lons, indexing="ij")
+    ndx, ndy = nominal_lat_lon_grid_deltas(lons * units.degree, lats * units.degree)
+    # nominal spacings + the geographic CRS: MetPy applies the full spherical map-factor
+    # corrections (u·tanφ/R terms), matching the analytic solutions on the sphere
+    return {"dx": ndx, "dy": ndy, "latitude": LA * units.degree, "longitude": LO * units.degree,
+            "crs": _CRS}
 
 
-def grid_deltas(lats, lons):
-    """(dx, dy) as pint quantities in metres for a regular, ascending lat/lon grid."""
+def grid_kw(lats, lons) -> dict:
+    """Keyword arguments (dx, dy, latitude, longitude, crs) for MetPy's horizontal derivatives
+    on a regular, ascending lat/lon grid."""
     lats, lons = np.asarray(lats, float), np.asarray(lons, float)
-    return _deltas(len(lats), len(lons), round(float(lats[0]), 6), round(float(lats[-1]), 6),
-                   round(float(lons[0]), 6), round(float(lons[-1]), 6))
+    return _grid(len(lats), len(lons), round(float(lats[0]), 6), round(float(lats[-1]), 6),
+                 round(float(lons[0]), 6), round(float(lons[-1]), 6))
+
+
+@lru_cache(maxsize=64)
+def _accepts(func) -> frozenset:
+    return frozenset(inspect.signature(func).parameters)
+
+
+def _call(func, *args, lats, lons, **extra):
+    kw = grid_kw(lats, lons)
+    ok = _accepts(func)
+    return func(*args, **{k: v for k, v in kw.items() if k in ok}, **extra)
 
 
 def _lat2d(lats, lons):
@@ -60,26 +81,22 @@ def smooth(a, sigma_025: float, lats) -> np.ndarray:
 
 # ------------------------------------------------------------------ kinematics
 def rel_vorticity(u, v, lats, lons) -> np.ndarray:
-    dx, dy = grid_deltas(lats, lons)
-    return mpcalc.vorticity(_q(u, "m/s"), _q(v, "m/s"), dx=dx, dy=dy).m_as("1/s")
+    return _call(mpcalc.vorticity, _q(u, "m/s"), _q(v, "m/s"), lats=lats, lons=lons).m_as("1/s")
 
 
 def abs_vorticity(u, v, lats, lons) -> np.ndarray:
-    dx, dy = grid_deltas(lats, lons)
-    lat = _lat2d(lats, lons) * units.degree
-    return mpcalc.absolute_vorticity(_q(u, "m/s"), _q(v, "m/s"), dx=dx, dy=dy,
-                                     latitude=lat).m_as("1/s")
+    return _call(mpcalc.absolute_vorticity, _q(u, "m/s"), _q(v, "m/s"),
+                 lats=lats, lons=lons).m_as("1/s")
 
 
 def divergence(u, v, lats, lons) -> np.ndarray:
-    dx, dy = grid_deltas(lats, lons)
-    return mpcalc.divergence(_q(u, "m/s"), _q(v, "m/s"), dx=dx, dy=dy).m_as("1/s")
+    return _call(mpcalc.divergence, _q(u, "m/s"), _q(v, "m/s"), lats=lats, lons=lons).m_as("1/s")
 
 
 def advection(s, u, v, lats, lons) -> np.ndarray:
     """−V·∇s in [s]/s (positive where higher values are being advected in)."""
-    dx, dy = grid_deltas(lats, lons)
-    out = mpcalc.advection(_q(s, "dimensionless"), _q(u, "m/s"), _q(v, "m/s"), dx=dx, dy=dy)
+    out = _call(mpcalc.advection, _q(s, "dimensionless"), _q(u, "m/s"), _q(v, "m/s"),
+                lats=lats, lons=lons)
     return out.m_as("1/s")
 
 
@@ -91,10 +108,8 @@ def _mask_tropics(a, lats, lons):
 
 def geostrophic(gh, lats, lons):
     """Geostrophic wind (m/s) from geopotential height (m); NaN where |lat| < 10°."""
-    dx, dy = grid_deltas(lats, lons)
-    lat = _lat2d(lats, lons) * units.degree
     with np.errstate(divide="ignore", invalid="ignore"):
-        ug, vg = mpcalc.geostrophic_wind(_q(gh, "m"), dx=dx, dy=dy, latitude=lat)
+        ug, vg = _call(mpcalc.geostrophic_wind, _q(gh, "m"), lats=lats, lons=lons)
     return _mask_tropics(ug.m_as("m/s"), lats, lons), _mask_tropics(vg.m_as("m/s"), lats, lons)
 
 
@@ -106,24 +121,21 @@ def ageostrophic(gh, u, v, lats, lons):
 
 def q_vector(u, v, t, p_hpa, lats, lons):
     """Q-vector components (m² kg⁻¹ s⁻¹), MetPy's default static stability."""
-    dx, dy = grid_deltas(lats, lons)
-    q1, q2 = mpcalc.q_vector(_q(u, "m/s"), _q(v, "m/s"), _q(t, "K"), float(p_hpa) * units.hPa,
-                             dx=dx, dy=dy)
+    q1, q2 = _call(mpcalc.q_vector, _q(u, "m/s"), _q(v, "m/s"), _q(t, "K"),
+                   float(p_hpa) * units.hPa, lats=lats, lons=lons)
     return q1.m_as("m^2/kg/s"), q2.m_as("m^2/kg/s")
 
 
 def qvec_forcing(q1, q2, lats, lons) -> np.ndarray:
     """−2∇·Q (m kg⁻¹ s⁻¹): positive where ascent is forced."""
-    dx, dy = grid_deltas(lats, lons)
-    d = mpcalc.divergence(_q(q1, "m^2/kg/s"), _q(q2, "m^2/kg/s"), dx=dx, dy=dy)
+    d = _call(mpcalc.divergence, _q(q1, "m^2/kg/s"), _q(q2, "m^2/kg/s"), lats=lats, lons=lons)
     return -2.0 * d.m_as("m/kg/s")
 
 
 def frontogenesis(theta, u, v, lats, lons) -> np.ndarray:
     """Petterssen frontogenesis (K m⁻¹ s⁻¹): positive = front strengthening."""
-    dx, dy = grid_deltas(lats, lons)
-    return mpcalc.frontogenesis(_q(theta, "K"), _q(u, "m/s"), _q(v, "m/s"),
-                                dx=dx, dy=dy).m_as("K/m/s")
+    return _call(mpcalc.frontogenesis, _q(theta, "K"), _q(u, "m/s"), _q(v, "m/s"),
+                 lats=lats, lons=lons).m_as("K/m/s")
 
 
 # ------------------------------------------------------------------ thermodynamics and PV
@@ -150,11 +162,9 @@ def pv_isobaric(th3, u3, v3, p3_hpa, lats, lons) -> np.ndarray:
     """Isobaric (baroclinic) Ertel PV in PVU at the middle of three levels.
 
     ``th3``, ``u3``, ``v3``: (3, lat, lon) at [below, level, above]; ``p3_hpa``: those levels."""
-    dx, dy = grid_deltas(lats, lons)
-    lat = _lat2d(lats, lons) * units.degree
     P = np.asarray(p3_hpa, np.float64)[:, None, None] * units.hPa
-    pv = mpcalc.potential_vorticity_baroclinic(_q(th3, "K"), P, _q(u3, "m/s"), _q(v3, "m/s"),
-                                               dx=dx[None], dy=dy[None], latitude=lat)
+    pv = _call(mpcalc.potential_vorticity_baroclinic, _q(th3, "K"), P, _q(u3, "m/s"),
+               _q(v3, "m/s"), lats=lats, lons=lons)
     return pv[1].m_as("K*m^2/kg/s") * 1e6
 
 

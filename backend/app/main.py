@@ -29,7 +29,7 @@ from .workers import (compare_sounding_worker, render_map_worker, render_meteogr
 
 app = FastAPI(title="Forecast Workstation", version=VERSION)
 POOL: ProcessPoolExecutor | None = None
-RENDER_VERSION = "21"
+RENDER_VERSION = "22"
 
 
 @app.middleware("http")

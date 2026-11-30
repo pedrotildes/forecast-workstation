@@ -14,10 +14,10 @@ from typing import Callable
 import numpy as np
 from scipy.ndimage import gaussian_filter
 
+from . import dynamics as dyn
 from .grib import Field
 from .models import Domain, FieldUnavailable, Key, Model
 
-EARTH_R = 6371000.0
 G = 9.80665
 
 
@@ -136,36 +136,19 @@ def _needs_rh(ctx: Ctx, lv: int | None = None) -> list[Need]:
     return _k(ctx, "t", "q", level=lv)
 
 
-def _metrics(g: Field):
-    lat = np.deg2rad(g.lats)[:, None]
-    dlon = np.deg2rad(np.gradient(g.lons))[None, :]
-    dlat = np.deg2rad(np.gradient(g.lats))[:, None]
-    dx = EARTH_R * np.cos(lat) * dlon
-    dy = EARTH_R * dlat * np.ones_like(dx)
-    return dx, dy, lat
-
-
-def ddx(a, dx):
-    return np.gradient(a, axis=1) / dx
-
-
-def ddy(a, dy):
-    return np.gradient(a, axis=0) / dy
-
-
 def vorticity(u, v, g: Field):
-    dx, dy, lat = _metrics(g)
-    return ddx(v, dx) - ddy(u, dy) + u * np.tan(lat) / EARTH_R
+    """Relative vorticity (s⁻¹), MetPy with the spherical terms."""
+    return dyn.rel_vorticity(u, v, g.lats, g.lons)
 
 
 def divergence(u, v, g: Field):
-    dx, dy, lat = _metrics(g)
-    return ddx(u, dx) + ddy(v, dy) - v * np.tan(lat) / EARTH_R
+    """Horizontal divergence (s⁻¹), MetPy with the spherical terms."""
+    return dyn.divergence(u, v, g.lats, g.lons)
 
 
 def advection(s, u, v, g: Field):
-    dx, dy, _ = _metrics(g)
-    return -(u * ddx(s, dx) + v * ddy(s, dy))
+    """−V·∇s per second (MetPy)."""
+    return dyn.advection(s, u, v, g.lats, g.lons)
 
 
 KT = 1.943844
@@ -292,6 +275,154 @@ VARS: list[Var] = [
     Var("thick", "Espessura 1000–500 hPa", "dam", False,
         lambda c: _k(c, "gh", level=500) + _k(c, "gh", level=1000),
         lambda d: (d("gh", 500) - d("gh", 1000)) / 10.0, group="Altitude", smooth=1.0),
+]
+
+
+# ----------------------------------------------------------------- dynamics (MetPy)
+def _neighbours(model, level: int) -> tuple[int, int] | None:
+    """Nearest model levels below (higher pressure) and above (lower pressure) ``level``."""
+    lv = sorted(model.levels)
+    if level not in lv:
+        return None
+    i = lv.index(level)
+    if i == 0 or i == len(lv) - 1:
+        return None
+    return lv[i + 1], lv[i - 1]
+
+
+def _needs_q(ctx: Ctx, lv: int) -> list[Need]:
+    if ctx.model.has("q", lv):
+        return _k(ctx, "q", level=lv)
+    return _k(ctx, "t", "r", level=lv)
+
+
+def _q_level(d: Data, lv: int):
+    if d.has("q", lv):
+        return d("q", lv)
+    return dyn.q_from_rh(d("t", lv), d("r", lv), lv)
+
+
+def _ivt_levels(model) -> list[int]:
+    lv = sorted((p for p in model.levels if 300 <= p <= 1000), reverse=True)
+    if 300 not in lv or len(lv) < 4:
+        raise FieldUnavailable(f"IVT indisponível no {model.name}: faltam níveis entre 1000 e 300 hPa")
+    return lv
+
+
+def _sm(d: Data, a, sigma):
+    return dyn.smooth(a, sigma, d.grid.lats)
+
+
+def _uv(d: Data, lv, sigma=0.0):
+    return _sm(d, d("u", lv), sigma), _sm(d, d("v", lv), sigma)
+
+
+def _avadv(d: Data):
+    lv, g = d.ctx.level, d.grid
+    u, v = _uv(d, lv, 1.5)
+    eta = dyn.abs_vorticity(u, v, g.lats, g.lons)
+    return dyn.advection(eta, u, v, g.lats, g.lons) * 1e9
+
+
+def _qdiv(d: Data):
+    lv, g = d.ctx.level, d.grid
+    u, v = _uv(d, lv, 1.5)
+    q1, q2 = dyn.q_vector(u, v, _sm(d, d("t", lv), 1.5), lv, g.lats, g.lons)
+    return dyn.qvec_forcing(q1, q2, g.lats, g.lons) * 1e18
+
+
+def _fronto(d: Data):
+    lv, g = d.ctx.level, d.grid
+    u, v = _uv(d, lv, 1.5)
+    th = dyn.theta(_sm(d, d("t", lv), 1.5), lv)
+    return dyn.frontogenesis(th, u, v, g.lats, g.lons) * 1e5 * 10800.0
+
+
+def _ageo(d: Data):
+    lv, g = d.ctx.level, d.grid
+    u, v = _uv(d, lv, 1.0)
+    ua, va = dyn.ageostrophic(_sm(d, d("gh", lv), 1.0), u, v, g.lats, g.lons)
+    return np.hypot(ua, va) * KT
+
+
+def _pv_needs(ctx: Ctx) -> list[Need]:
+    nb = _neighbours(ctx.model, ctx.level)
+    if nb is None:
+        raise FieldUnavailable(f"Vorticidade potencial indisponível no {ctx.model.name} a "
+                               f"{ctx.level} hPa (faltam os níveis vizinhos)")
+    lo, hi = nb
+    return [nd for lv in (lo, ctx.level, hi) for nd in _k(ctx, "t", "u", "v", level=lv)]
+
+
+def _pv(d: Data):
+    lv, g = d.ctx.level, d.grid
+    lo, hi = _neighbours(d.ctx.model, lv)
+    P = [lo, lv, hi]
+    th3 = np.stack([dyn.theta(_sm(d, d("t", p), 1.0), p) for p in P])
+    u3 = np.stack([_sm(d, d("u", p), 1.0) for p in P])
+    v3 = np.stack([_sm(d, d("v", p), 1.0) for p in P])
+    return dyn.pv_isobaric(th3, u3, v3, P, g.lats, g.lons)
+
+
+def _thetaw(d: Data):
+    lv = d.ctx.level
+    t = d("t", lv)
+    return dyn.theta_w(t, dewpoint_from_rh(t, _rh_level(d, lv)), lv)
+
+
+def _mfc(d: Data):
+    lv, g = d.ctx.level, d.grid
+    u, v = _uv(d, lv, 1.5)
+    q = _sm(d, _q_level(d, lv), 1.5)
+    return dyn.moisture_flux_convergence(q, u, v, g.lats, g.lons)
+
+
+def _ivt_needs(ctx: Ctx) -> list[Need]:
+    out = [nd for lv in _ivt_levels(ctx.model) for nd in _needs_q(ctx, lv) + _k(ctx, "u", "v", level=lv)]
+    return out + (_s(ctx, "sp") if ctx.model.has("sp") else [])
+
+
+def ivt_components(d: Data):
+    """(IVT_u, IVT_v) in kg m⁻¹ s⁻¹ over the model levels from 1000 to 300 hPa."""
+    lv = _ivt_levels(d.ctx.model)
+    q3 = np.stack([_q_level(d, p) for p in lv])
+    u3 = np.stack([d("u", p) for p in lv])
+    v3 = np.stack([d("v", p) for p in lv])
+    sp = d("sp") / 100.0 if d.has("sp") else None
+    return dyn.ivt(q3, u3, v3, lv, sp)
+
+
+def _tapp(d: Data):
+    t, td = d("t2m"), d("d2m")
+    rh = np.clip(100 * np.exp(17.625 * (td - 273.15) / (td - 30.11)
+                              - 17.625 * (t - 273.15) / (t - 30.11)), 0, 100)
+    return dyn.apparent_temp(t, rh, np.hypot(d("u10"), d("v10")))
+
+
+DYN = "Dinâmica"
+VARS += [
+    Var("theta", "Temperatura potencial θ", "K", True, lambda c: _k(c, "t"),
+        lambda d: dyn.theta(d("t", d.ctx.level), d.ctx.level), group="Altitude", smooth=0.8),
+    Var("avort", "Vorticidade absoluta", "10⁻⁵ s⁻¹", True, _wind_speed_needs,
+        lambda d: dyn.abs_vorticity(*_uv(d, d.ctx.level), d.grid.lats, d.grid.lons) * 1e5,
+        group=DYN, smooth=1.2),
+    Var("avadv", "Advecção de vorticidade absoluta (+ = PVA)", "10⁻⁹ s⁻²", True, _wind_speed_needs,
+        _avadv, group=DYN, smooth=1.0),
+    Var("qdiv", "Forçamento vertical −2∇·Q (+ = subida)", "10⁻¹⁸ m kg⁻¹ s⁻¹", True,
+        lambda c: _k(c, "t", "u", "v"), _qdiv, group=DYN, smooth=1.0),
+    Var("fronto", "Frontogénese de Petterssen (+ = frontogénese)", "K/100 km/3 h", True,
+        lambda c: _k(c, "t", "u", "v"), _fronto, group=DYN, smooth=1.0),
+    Var("ageo", "Vento ageostrófico", "kt", True, lambda c: _k(c, "gh", "u", "v"), _ageo,
+        group=DYN, smooth=0.8),
+    Var("pv", "Vorticidade potencial isobárica", "PVU", True, _pv_needs, _pv, group=DYN, smooth=0.8),
+    Var("thetaw", "Temperatura potencial do bolbo húmido θw", "°C", True, lambda c: _needs_rh(c),
+        _thetaw, group=DYN, smooth=0.8),
+    Var("mfc", "Convergência do fluxo de humidade (+ = convergência)", "g/kg/12 h", True,
+        lambda c: _needs_q(c, c.level) + _k(c, "u", "v"), _mfc, group=DYN, smooth=1.0),
+    Var("ivt", "Transporte de vapor integrado (IVT)", "kg m⁻¹ s⁻¹", False, _ivt_needs,
+        lambda d: np.hypot(*ivt_components(d)), group=DYN, smooth=0.5),
+    Var("tapp", "Temperatura aparente", "°C", False, lambda c: _s(c, "t2m", "d2m", "u10", "v10"),
+        _tapp, group=DYN),
 ]
 
 
