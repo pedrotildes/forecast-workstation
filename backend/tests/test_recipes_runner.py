@@ -156,6 +156,54 @@ def test_child_dies_mid_write(env, d):
         == "terminado"
 
 
+def test_print_from_threads(env):
+    # várias threads a escrever ao mesmo tempo no stdout/stderr partilhado do filho
+    src = ("import sys, threading\n"
+           "def f(c, s):\n"
+           "    for _ in range(60):\n"
+           "        print(c * 70_000, file=s)\n"
+           "ts = [threading.Thread(target=f, args=(c, s))\n"
+           "      for c, s in (('a', sys.stdout), ('b', sys.stdout), ('c', sys.stderr))]\n"
+           "for t in ts: t.start()\n"
+           "for _ in range(60): print('m' * 70_000)\n"
+           "for t in ts: t.join()\n"
+           "print('fios ok')\n")
+    st = wait(runner.start_job(recipe(env, src), ctx_json()), 120)
+    assert st["estado"] == "terminado", st["erro"]
+    assert st["saida"].rstrip().endswith("fios ok")
+
+
+class _FakeProc:
+    exitcode = None
+
+    def __init__(self):
+        self.alive = True
+
+    def is_alive(self):
+        return self.alive
+
+    def terminate(self):
+        self.alive, self.exitcode = False, -15
+
+    kill = terminate
+
+    def join(self, t=None):
+        pass
+
+
+def test_corrupt_message_is_error_not_stopped(tmp_path):
+    import multiprocessing as mp
+    recv, send = mp.Pipe(duplex=False)
+    job = runner._Job("cccccccccccc", tmp_path / "r.py", tmp_path, timeout=5)
+    job.proc = _FakeProc()
+    send.send_bytes(b"\x00 isto nao e um pickle")
+    t0 = time.monotonic()
+    runner._watch(job, recv)
+    send.close()
+    assert job.estado == "erro" and job.erro["titulo"] == "A receita terminou de forma inesperada"
+    assert time.monotonic() - t0 < 5 and not job.proc.alive
+
+
 def test_many_figures_and_long_output(env):
     src = ("import matplotlib.pyplot as plt\n"
            "for i in range(20):\n    plt.figure()\n    plt.plot([0, i])\n"

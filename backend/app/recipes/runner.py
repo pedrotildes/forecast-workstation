@@ -69,7 +69,11 @@ _current: str | None = None
 
 # ===================================================================== filho
 class _PipeWriter(io.TextIOBase):
-    """``stdout``/``stderr`` do filho: junta o texto e envia-o ao pai em blocos."""
+    """``stdout``/``stderr`` do filho: junta o texto e envia-o ao pai em blocos.
+
+    Um ``Connection`` não é seguro entre threads, e a receita (ou uma biblioteca) pode escrever
+    de várias threads: todo o envio ao pai passa por :meth:`send`, que serializa com um lock.
+    """
 
     CHUNK = 64 * 1024
     EVERY = 0.3
@@ -78,25 +82,32 @@ class _PipeWriter(io.TextIOBase):
     def __init__(self, conn):
         self.conn, self.buf, self.last = conn, [], time.monotonic()
         self.size = 0
+        self.lock = threading.RLock()
+
+    def send(self, msg) -> None:
+        with self.lock:
+            self.conn.send(msg)
 
     def writable(self) -> bool:
         return True
 
     def write(self, s) -> int:
         s = str(s)
-        self.buf.append(s)
-        self.size += len(s)
-        if self.size >= self.CHUNK or time.monotonic() - self.last >= self.EVERY:
-            self.flush()
+        with self.lock:
+            self.buf.append(s)
+            self.size += len(s)
+            if self.size >= self.CHUNK or time.monotonic() - self.last >= self.EVERY:
+                self.flush()
         return len(s)
 
     def flush(self) -> None:
-        if self.buf:
-            text = "".join(self.buf)
-            self.buf, self.size = [], 0
-            for i in range(0, len(text), self.CHUNK):
-                self.conn.send(("saida", text[i:i + self.CHUNK]))
-        self.last = time.monotonic()
+        with self.lock:
+            if self.buf:
+                text = "".join(self.buf)
+                self.buf, self.size = [], 0
+                for i in range(0, len(text), self.CHUNK):
+                    self.send(("saida", text[i:i + self.CHUNK]))
+            self.last = time.monotonic()
 
 
 def _child(path: str, ctx_json: dict, outdir: str, conn) -> None:
@@ -119,14 +130,14 @@ def _child(path: str, ctx_json: dict, outdir: str, conn) -> None:
     old_out, old_err = sys.stdout, sys.stderr
     w = _PipeWriter(conn)
     try:
-        receita = install(Ctx.from_json(ctx_json), status=lambda s: conn.send(("fase", s)))
+        receita = install(Ctx.from_json(ctx_json), status=lambda s: w.send(("fase", s)))
         try:
             os.chdir(store.recipes_dir())
         except OSError:
             os.chdir(recipe.parent)
         sys.argv = [path]
         sys.stdout = sys.stderr = w
-        conn.send(("fase", "A correr…"))
+        w.send(("fase", "A correr…"))
         try:
             runpy.run_path(path, run_name="__main__")
         except SystemExit as e:
@@ -139,7 +150,7 @@ def _child(path: str, ctx_json: dict, outdir: str, conn) -> None:
         sys.stdout, sys.stderr = old_out, old_err
     nums = plt.get_fignums()
     if nums:
-        conn.send(("fase", "A gravar as figuras…"))
+        w.send(("fase", "A gravar as figuras…"))
     try:
         for n, num in enumerate(nums, 1):
             fig = plt.figure(num)
@@ -150,7 +161,7 @@ def _child(path: str, ctx_json: dict, outdir: str, conn) -> None:
     except Exception as e:  # noqa: BLE001
         if erro is None:
             erro = format_error(e, recipe)
-    conn.send(("fim", {"figuras": k, "erro": erro}))
+    w.send(("fim", {"figuras": k, "erro": erro}))
     conn.close()
 
 
@@ -208,15 +219,19 @@ def _watch(job: _Job, conn) -> None:
                     final = "morreu"
                     break
                 kind, val = conn.recv()
-            except (EOFError, OSError):
-                final = "morreu"         # o filho morreu (talvez a meio de uma mensagem)
-                break
-            if _handle(job, kind, val):
-                final = "fim"
+                if _handle(job, kind, val):
+                    final = "fim"
+                    break
+            except Exception:  # noqa: BLE001
+                # EOF/OSError: o filho morreu (talvez a meio de uma mensagem); outro erro
+                # (p. ex. UnpicklingError): mensagem corrompida. Nunca é um «parado».
+                final = "morreu"
                 break
     finally:
         if final != "fim" and job.stop.is_set():
             final = "parado"         # stop_job mata o filho: não é uma morte inesperada
+        elif final is None:
+            final = "morreu"         # exceção inesperada no próprio watcher
         if final == "fim":
             proc.join(KILL_AFTER)
         _kill(proc)
