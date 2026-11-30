@@ -426,6 +426,63 @@ VARS += [
 ]
 
 
+# ----------------------------------------------------------------- vector layers (arrows)
+@dataclass
+class VecVar:
+    id: str
+    name: str
+    units: str
+    upper: bool
+    needs: Callable[[Ctx], list[Need]]
+    compute: Callable[[Data], tuple[np.ndarray, np.ndarray]]
+    ref: float                                      # value of the reference arrow
+    smooth: float = 0.0
+    color: str = "#1b1b1b"
+
+    def info(self, m: Model | None = None) -> dict:
+        return {"id": self.id, "name": self.name, "units": self.units, "upper": self.upper,
+                "levels": (m.levels if m and self.upper else None)}
+
+
+def _qvec(d: Data):
+    lv, g = d.ctx.level, d.grid
+    u, v = _uv(d, lv, 1.5)
+    q1, q2 = dyn.q_vector(u, v, _sm(d, d("t", lv), 1.5), lv, g.lats, g.lons)
+    return q1 * 1e12, q2 * 1e12
+
+
+def _ageo_vec(d: Data):
+    lv, g = d.ctx.level, d.grid
+    u, v = _uv(d, lv, 1.0)
+    ua, va = dyn.ageostrophic(_sm(d, d("gh", lv), 1.0), u, v, g.lats, g.lons)
+    return ua * KT, va * KT
+
+
+def _geo_vec(d: Data):
+    lv, g = d.ctx.level, d.grid
+    ug, vg = dyn.geostrophic(_sm(d, d("gh", lv), 1.0), g.lats, g.lons)
+    return ug * KT, vg * KT
+
+
+VECTORS: list[VecVar] = [
+    VecVar("qvec", "Q-vectors", "10⁻¹² m² kg⁻¹ s⁻¹", True, lambda c: _k(c, "t", "u", "v"), _qvec,
+           ref=5, smooth=1.0),
+    VecVar("ageo", "Vento ageostrófico", "kt", True, lambda c: _k(c, "gh", "u", "v"), _ageo_vec,
+           ref=20, smooth=0.8, color="#7b2cbf"),
+    VecVar("geo", "Vento geostrófico", "kt", True, lambda c: _k(c, "gh"), _geo_vec, ref=40,
+           smooth=0.8),
+    VecVar("ivt", "Transporte de vapor (IVT)", "kg m⁻¹ s⁻¹", False, _ivt_needs, ivt_components,
+           ref=500, smooth=0.5, color="#0b3c8c"),
+]
+VEC_BY_ID = {v.id: v for v in VECTORS}
+
+
+def evaluate_vec(var: VecVar, data: Data) -> tuple[np.ndarray, np.ndarray]:
+    u, v = var.compute(data)
+    lats = data.grid.lats
+    return dyn.smooth(u, var.smooth, lats), dyn.smooth(v, var.smooth, lats)
+
+
 # ----------------------------------------------------------------- daily extremes
 def _daily_needs(kind: str, anomaly: bool):
     def needs(ctx: Ctx) -> list[Need]:

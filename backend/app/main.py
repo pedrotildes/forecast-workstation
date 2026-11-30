@@ -18,7 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from .config import FRONTEND_DIR, IMG_CACHE, VERSION
 from .maps.compose import PRESETS, build_job, fmt_time, preset_layers
 from .models import MODELS, FieldUnavailable, get_model
-from .products import VARS
+from .products import VARS, VECTORS
 from .regions import REGIONS
 from .models.base import cleanup_cache
 from .series import PROGRESS, has_profile, point_series, resolve_run
@@ -134,8 +134,9 @@ async def catalog(model: str = "gfs"):
     m = _model(model)
     return {
         "variables": [v.info(m) for v in VARS if v.is_available(m)],
-        "presets": [{"id": k, "name": v["name"], "layers": preset_layers(k, m)}
-                    for k, v in PRESETS.items()],
+        "vectors": [v.info(m) for v in VECTORS],
+        "presets": [{"id": k, "name": v["name"], "group": v.get("group", ""),
+                     "layers": preset_layers(k, m)} for k, v in PRESETS.items()],
         "wind_levels": [0] + m.levels,
     }
 

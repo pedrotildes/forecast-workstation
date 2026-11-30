@@ -352,8 +352,11 @@ async function selectRun(run, keepValid) {
 
 // ------------------------------------------------------------------ presets & builder
 function renderPresets() {
-  $("#presets").innerHTML = S.catalog.presets
-    .map((p) => `<button data-id="${p.id}" class="${!S.layers && p.id === S.preset ? "on" : ""}">${p.name}</button>`).join("");
+  const btn = (p) => `<button data-id="${p.id}" class="${!S.layers && p.id === S.preset ? "on" : ""}">${p.name}</button>`;
+  const groups = {};
+  S.catalog.presets.forEach((p) => (groups[p.group || ""] ??= []).push(p));
+  $("#presets").innerHTML = (groups[""] || []).map(btn).join("") + Object.entries(groups)
+    .filter(([g]) => g).map(([g, ps]) => `<h4 class="preset-group">${g}</h4>` + ps.map(btn).join("")).join("");
   $$("#presets button").forEach((b) => b.onclick = () => {
     S.preset = b.dataset.id; S.layers = null;
     $$("#presets button").forEach((x) => x.classList.toggle("on", x === b));
@@ -381,6 +384,13 @@ function fillBuilder() {
       $(".wlevel", el).innerHTML = S.catalog.wind_levels.map((l) => `<option value="${l}">${l ? l + " hPa" : "10 m"}</option>`).join("");
       return;
     }
+    if (kind === "vectors") {
+      $(".vvar", el).innerHTML = `<option value="">— nenhuma —</option>` +
+        (S.catalog.vectors || []).map((v) => `<option value="${v.id}">${v.name} (${v.units})</option>`).join("");
+      $(".vvar", el).onchange = () => syncVectors(el);
+      syncVectors(el);
+      return;
+    }
     $(".var", el).innerHTML = varOptions(kind !== "fill");
     $(".var", el).onchange = () => syncLayer(el);
     const acc = $(".accum", el);
@@ -401,6 +411,10 @@ function levelsFor(varSel, levSel, accSel, catalog = S.catalog) {
   if (accSel) accSel.style.display = v && v.id === "precip" ? "" : "none";
 }
 function syncLayer(el) { levelsFor($(".var", el), $(".level", el), $(".accum", el)); }
+function syncVectors(el) {
+  const v = (S.catalog.vectors || []).find((x) => x.id === $(".vvar", el).value);
+  levelsFor({ value: v ? v.id : "" }, $(".vlevel", el), null, { variables: S.catalog.vectors || [] });
+}
 
 function loadIntoBuilder(layers) {
   const fills = layers.filter((l) => l.type === "fill");
@@ -420,6 +434,11 @@ function loadIntoBuilder(layers) {
   const wel = $('.layer[data-kind="wind"]');
   $(".wlevel", wel).value = wind ? wind.level : 0;
   $(".wstyle", wel).value = wind ? wind.style : "";
+  const vec = layers.find((l) => l.type === "vectors");
+  const vel = $('.layer[data-kind="vectors"]');
+  $(".vvar", vel).value = vec ? vec.var : "";
+  syncVectors(vel);
+  if (vec && vec.level) $(".vlevel", vel).value = vec.level;
 }
 
 function readBuilder() {
@@ -437,6 +456,8 @@ function readBuilder() {
   }
   const wel = $('.layer[data-kind="wind"]');
   if ($(".wstyle", wel).value) layers.push({ type: "wind", level: +$(".wlevel", wel).value, style: $(".wstyle", wel).value });
+  const vel = $('.layer[data-kind="vectors"]');
+  if ($(".vvar", vel).value) layers.push({ type: "vectors", var: $(".vvar", vel).value, level: +$(".vlevel", vel).value || 0 });
   return layers;
 }
 
