@@ -112,6 +112,25 @@ export function outsideRegion(pts, extent) {
   return pts.filter((p) => !(+p.lon >= lo0 && +p.lon <= lo1 && +p.lat >= la0 && +p.lat <= la1));
 }
 
+export const POLL_TRIES = 3;
+
+/** After one poll of the job (`status` = HTTP status, 0 when the request itself failed): a
+ *  network or server failure is retried up to POLL_TRIES times in a row; 404 means the server no
+ *  longer knows the job (restarted) and ends the tracking at once. */
+export function pollStep(fails, status) {
+  if (status >= 200 && status < 300) return { fails: 0, stop: false, note: "" };
+  if (status === 404) {
+    return { fails, stop: true, note: "", error: { titulo: "Perdeu-se o contacto com o trabalho",
+      mensagem: "O trabalho já não existe no servidor (a aplicação foi reiniciada?)." } };
+  }
+  const n = fails + 1;
+  if (n > POLL_TRIES) {
+    return { fails: n, stop: true, note: "", error: { titulo: "Perdeu-se o contacto com o trabalho",
+      mensagem: `Sem resposta do servidor ${n} vezes seguidas. A receita pode ainda estar a correr.` } };
+  }
+  return { fails: n, stop: false, note: `sem ligação ao servidor… a tentar de novo (${n}/${POLL_TRIES})` };
+}
+
 // ======================================================================= DOM
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -147,7 +166,7 @@ const RC = {
   f: { fonte: "previsao", modelo: "gfs", run: null, passo: 0, evento: null, cmodelo: null, instante: null,
     regiao: "iberia", place: "Lisboa", lat: "38.72", lon: "-9.14",
     line: L0[0], la0: String(L0[1]), lo0: String(L0[2]), la1: String(L0[3]), lo1: String(L0[4]), na: L0[5], nb: L0[6] },
-  job: null, jobOf: null, st: null, gen: 0, timer: null, bound: false,
+  job: null, jobOf: null, st: null, gen: 0, timer: null, bound: false, fails: 0, note: "",
 };
 const current = () => RC.list.find((r) => r.id === RC.sel) || null;
 const event = () => RC.events.find((e) => e.id === RC.f.evento) || null;
@@ -164,6 +183,10 @@ function msg(text, err = false) {
 /** Entry point from app.js setTab("recipes"). */
 export async function showRecipes() {
   bindSide();
+  // the app stays open all day: new model runs (and new steps of a run still arriving) must show
+  // up, so the lists are fetched again on each visit; fillRuns/fillSteps keep the selection
+  RC.runs = {};
+  RC.steps = {};
   await Promise.all([loadList(), loadStatic()]);
   try { RC.events = await getJSON("/api/events"); } catch (e) { RC.events = []; }
   renderPanel();
@@ -348,7 +371,7 @@ async function fillRuns() {
   if (!sel || f.modelo !== model || f.fonte !== "previsao") return;     // the form changed meanwhile
   if (!runs.some((r) => r.run === f.run)) f.run = runs.length ? runs[0].run : null;
   sel.innerHTML = runs.map((r) => `<option value="${r.run}" ${r.run === f.run ? "selected" : ""}>${esc(r.label)}</option>`).join("");
-  sel.onchange = (e) => { f.run = e.target.value; fillSteps(); };
+  sel.onchange = (e) => { f.run = e.target.value; delete RC.steps[`${model}/${f.run}`]; fillSteps(); };
   await fillSteps();
 }
 
@@ -506,6 +529,7 @@ async function runRecipe(again = false) {
   clearTimeout(RC.timer);
   RC.job = job; RC.jobOf = info.id;
   RC.st = { estado: "a correr", fase: "A iniciar…", figuras: 0, saida: "", erro: null, aviso: null, segundos: 0 };
+  RC.fails = 0; RC.note = "";
   $("#rc-savebox").classList.add("hidden");
   renderJob();
   poll(++RC.gen);
@@ -519,17 +543,22 @@ async function stopRecipe() {
 
 async function poll(gen) {
   if (gen !== RC.gen) return;
+  let status = 0, st = null;
   try {
-    const st = await getJSON(`/api/recipes/job/${enc(RC.job)}`);
-    if (gen !== RC.gen) return;
-    RC.st = st;
+    const r = await fetch(`/api/recipes/job/${enc(RC.job)}`);
+    status = r.status;
+    if (r.ok) st = await r.json();
   } catch (e) {
-    if (gen !== RC.gen) return;
-    RC.st = { ...RC.st, estado: "erro", fase: "Erro",
-      erro: { titulo: "Perdeu-se o contacto com o trabalho", mensagem: e.message } };
+    status = 0;                               // no answer (server down, network): try again
   }
+  if (gen !== RC.gen) return;
+  const step = pollStep(RC.fails, status);
+  RC.fails = step.fails;
+  RC.note = step.note;
+  if (st) RC.st = st;
+  else if (step.stop) RC.st = { ...RC.st, estado: "erro", fase: "Erro", erro: step.error };
   renderJob();
-  if (running()) RC.timer = setTimeout(() => poll(gen), 1000);
+  if (running()) RC.timer = setTimeout(() => poll(gen), step.note ? 2000 : 1000);
 }
 
 const STATE = { "parado": "Parada.", "tempo esgotado": "A receita excedeu o tempo limite e foi parada.", "erro": "A receita terminou com um erro." };
@@ -553,7 +582,7 @@ function renderJob() {
     return;
   }
   const n = st.figuras || 0;
-  setState(busy ? `${st.fase || "A correr…"} · ${secs(st.segundos)}`
+  setState(busy ? `${st.fase || "A correr…"} · ${secs(st.segundos)}${RC.note ? ` · ${RC.note}` : ""}`
     : st.estado === "terminado" ? `Terminada em ${secs(st.segundos)} · ${n} figura${n === 1 ? "" : "s"}`
     : `${STATE[st.estado] || st.estado} (${secs(st.segundos)})`);
   const out = $("#rc-out");

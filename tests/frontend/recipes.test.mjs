@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildRequest, paramWidget, locationKind, errorView, caseInstants, outsideRegion } from "../../frontend/recipes.js";
+import { buildRequest, paramWidget, locationKind, errorView, caseInstants, outsideRegion, pollStep } from "../../frontend/recipes.js";
 import { PLACES } from "../../frontend/places.js";
 
 test("buildRequest previsão + ponto + params tipados", () => {
@@ -91,4 +91,19 @@ test("outsideRegion: pontos fora da caixa lon0/lon1/lat0/lat1", () => {
 test("PLACES é a lista partilhada de locais", () => {
   assert.ok(PLACES.length > 10);
   assert.deepEqual(PLACES[0], ["Lisboa", 38.72, -9.14]);
+});
+
+test("pollStep: aguenta 3 falhas de rede seguidas; 404 acaba logo", () => {
+  assert.deepEqual(pollStep(0, 200), { fails: 0, stop: false, note: "" });
+  let s = pollStep(0, 0);
+  assert.equal(s.fails, 1); assert.equal(s.stop, false); assert.match(s.note, /sem ligação.*1\/3/);
+  s = pollStep(s.fails, 502);                       // erro do servidor: também se tenta de novo
+  assert.equal(s.fails, 2); assert.equal(s.stop, false);
+  s = pollStep(s.fails, 0);
+  assert.equal(s.fails, 3); assert.equal(s.stop, false); assert.match(s.note, /3\/3/);
+  assert.deepEqual(pollStep(s.fails, 200), { fails: 0, stop: false, note: "" });   // voltou
+  s = pollStep(3, 0);
+  assert.equal(s.stop, true); assert.match(s.error.titulo, /Perdeu-se o contacto/);
+  s = pollStep(0, 404);
+  assert.equal(s.stop, true); assert.match(s.error.mensagem, /já não existe/);
 });
