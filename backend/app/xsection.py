@@ -30,8 +30,11 @@ KINDS = {
     "omega": "Movimento vertical (ω), θ e HR 90 %",
     "pv": "Vorticidade potencial, θ e isotácas",
     "temp": "Temperatura, isotérmica 0 °C e HR 90 %",
+    "fronto": "Frontogénese, θ e circulação no plano",
+    "mslant": "Momento absoluto M e θe (instabilidade inclinada)",
 }
-TOP = {"dyn": 100, "normal": 100, "pv": 100, "moist": 200, "omega": 200, "temp": 200}
+TOP = {"dyn": 100, "normal": 100, "pv": 100, "moist": 200, "omega": 200, "temp": 200,
+       "fronto": 200, "mslant": 200}
 
 MIN_KM, MAX_KM = 150.0, 6000.0
 
@@ -202,6 +205,10 @@ def compute(g: dict, lat0, lon0, lat1, lon1) -> dict:
     sm = lambda a: gaussian_filter(_fill_nan(a), (0, sig, sig), mode="nearest")  # noqa: E731
     us, vs, ths = sm(g["u"].astype(np.float64)), sm(g["v"].astype(np.float64)), sm(th)
     pv = ertel_pv(us, vs, ths, P, lats, lons)
+    # Petterssen frontogenesis on each level (MetPy), K/100 km/3 h
+    from . import dynamics
+    fronto = np.stack([dynamics.frontogenesis(ths[k], us[k], vs[k], lats, lons)
+                       for k in range(len(P))]) * 1e5 * 10800.0
 
     # ---- section points
     L = length_km(lat0, lon0, lat1, lon1)
@@ -244,7 +251,15 @@ def compute(g: dict, lat0, lon0, lat1, lon1) -> dict:
             "t": (sec(T) - 273.15), "th": sec(th), "the": sec(the), "rh": sec(rh),
             "u": U * KT, "v": V * KT, "ut": ut * KT, "un": un * KT,
             "spd": np.hypot(U, V) * KT, "w": None if W is None else sec(W),
-            "pv": sec(pv), "sp": line(g["sp"]), "inset": inset}
+            "pv": sec(pv), "fronto": sec(fronto), "M": _abs_momentum(un, la, dist),
+            "sp": line(g["sp"]), "inset": inset}
+
+
+def _abs_momentum(un, lat, dist_km):
+    """Absolute momentum M = V_n + f·x (m/s): V_n the wind normal to the section (m/s, + to the
+    left of A→B), x the distance along it."""
+    f = 2 * OMEGA * np.sin(np.radians(np.asarray(lat, float)))[None, :]
+    return (np.asarray(un, float) + f * np.asarray(dist_km, float)[None, :] * 1000.0).astype(np.float32)
 
 
 async def section(model, run, step, lat0, lon0, lat1, lon1, clip: Domain | None = None) -> dict:
@@ -267,6 +282,8 @@ DIFF = {
     "omega": ("w", [-2, -1.5, -1, -0.6, -0.3, 0.3, 0.6, 1, 1.5, 2], "ω (Pa/s)"),
     "pv": ("pv", [-4, -2, -1, -0.5, -0.25, 0.25, 0.5, 1, 2, 4], "vorticidade potencial (PVU)"),
     "temp": ("t", [-8, -6, -4, -3, -2, -1, 1, 2, 3, 4, 6, 8], "temperatura (°C)"),
+    "fronto": ("fronto", [-6, -4, -2, -1, -0.5, 0.5, 1, 2, 4, 6], "frontogénese (K/100 km/3 h)"),
+    "mslant": ("the", [-8, -6, -4, -2, -1, 1, 2, 4, 6, 8], "θe (K)"),
 }
 
 
@@ -442,6 +459,27 @@ def _draw_section(fig, ax, cax, sec, kind, top, bottom) -> list[str]:
                   "Linhas pretas: θ (K) · preto grosso: 2 PVU",
                   "Linhas azuis: isotácas ≥ 60 kt",
                   "PV calculada dos campos do modelo (suavizados ~25 km)"]
+    elif kind == "fronto":
+        lv = [-6, -4, -3, -2, -1, -0.5, 0.5, 1, 2, 3, 4, 6]
+        cols = _interp(["#08306b", "#2171b5", "#6baed6", "#c6dbef"], 5) + ["#ffffff"] + \
+            _interp(["#fcbba1", "#fb6a4a", "#cb181d", "#67000d"], 5)
+        shade(sec["fronto"], lv, cols, "both", "Frontogénese de Petterssen (K/100 km/3 h): + = frontogénese",
+              under="#041a40", over="#3b0007")
+        lines(th, theta_lv, "#1f2937", 0.8, every=2)
+        note = _circulation(fig, ax, sec, top, bottom)
+        legend = ["Sombreado: frontogénese (vermelho = a frente intensifica-se)",
+                  "Linhas pretas: θ (K, 4 em 4)",
+                  "Setas: circulação no plano do corte (vento ao longo de A→B e ω)", note]
+    elif kind == "mslant":
+        lv = list(range(270, 352, 4))
+        from .maps.styles import TEMP_ANCHORS
+        shade(the, lv, _interp(TEMP_ANCHORS[2:-1], len(lv) - 1), "both", "θe (K)",
+              under="#3a0ca3", over="#ff9ecd", ticks=lv[::2])
+        lines(sec["M"], list(range(-200, 400, 10)), "#111111", 1.0, every=2)
+        legend = ["Sombreado: temperatura potencial equivalente θe (K)",
+                  "Linhas pretas: momento absoluto M = Vn + f·x (m/s, 10 em 10)",
+                  "Onde θe é mais inclinada do que M: instabilidade",
+                  "  simétrica condicional (bandas de precipitação)"]
     elif kind == "temp":
         tf = temp_fill(-64, 40, 4)
         shade(sec["t"], tf.levels, tf.colors, "both", "Temperatura (°C)", under=tf.under, over=tf.over,
@@ -463,6 +501,38 @@ def _draw_section(fig, ax, cax, sec, kind, top, bottom) -> list[str]:
         ax.barbs(XX, PP, sec["u"][np.ix_(lev_i, cols_i)], sec["v"][np.ix_(lev_i, cols_i)],
                  length=5.0, linewidth=0.45, color="#111", zorder=6, sizes={"emptybarb": 0.04})
     return legend
+
+
+def _circulation(fig, ax, sec, top, bottom) -> str:
+    """Arrows of the in-plane circulation (along-section wind and ω), drawn in inches on screen so
+    that each arrow's slope is the real path's slope on this figure (log-pressure axis)."""
+    P, X = np.asarray(sec["p"], float), np.asarray(sec["dist"], float)
+    pos = ax.get_position()
+    w_in, h_in = pos.width * fig.get_figwidth(), pos.height * fig.get_figheight()
+    km_per_in = (X[-1] - X[0]) / w_in
+    in_per_ln = h_in / math.log(bottom / top)
+    ref_in = 0.35                                   # a 10 m/s along-section wind
+    T = ref_in * km_per_in * 1000.0 / 10.0          # seconds of travel each arrow shows
+    cols_i = np.unique(np.linspace(0, len(X) - 1, 22).round().astype(int))
+    lev_i = [i for i, p in enumerate(P) if top <= p <= bottom and (len(P) <= 14 or p in
+             (1000, 925, 850, 700, 600, 500, 400, 300, 250))]
+    XX, PP = np.meshgrid(X[cols_i], P[lev_i])
+    ut = np.asarray(sec["ut"], float)[np.ix_(lev_i, cols_i)] / KT        # m/s
+    U = ut * T / 1000.0 / km_per_in
+    w = sec.get("w")
+    if w is not None:
+        om = np.asarray(w, float)[np.ix_(lev_i, cols_i)]                 # Pa/s, + = descent
+        V = -om * T / 100.0 / PP * in_per_ln                             # screen up = ascent
+    else:
+        V = np.zeros_like(U)
+    q = ax.quiver(XX, PP, U, V, angles="uv", scale_units="inches", scale=1.0, color="#111",
+                  width=0.0016, headwidth=4, headlength=4.5, zorder=6)
+    ax.quiverkey(q, 0.86, 1.035, ref_in, "10 m/s", labelpos="W", coordinates="axes",
+                 fontproperties={"size": 7})
+    if w is None:
+        return "(ω indisponível neste modelo: só a componente horizontal)"
+    one_pa = 1.0 * T / 100.0 / 600.0 * in_per_ln   # length of 1 Pa/s at 600 hPa, inches
+    return f"Escala vertical: ω = 1 Pa/s a 600 hPa ≈ seta de {10 * one_pa / ref_in:.0f} m/s"
 
 
 def _draw_diff(fig, ax, cax, d, kind, name1, name2):
