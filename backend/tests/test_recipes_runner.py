@@ -68,6 +68,54 @@ def test_main_guard_and_show(env):
     assert wait(runner.start_job(recipe(env, src), ctx_json()))["figuras"] == 1
 
 
+def test_show_is_silent(env):
+    # plt.show() / fig.show() no fim das receitas da galeria: nada de avisos do Agg na saída
+    src = ("import matplotlib.pyplot as plt\nfig, ax = plt.subplots()\nax.plot([1, 2])\n"
+           "plt.show()\nplt.show(block=True)\nfig.show()\nprint('depois')\n")
+    st = wait(runner.start_job(recipe(env, src), ctx_json()))
+    assert st["estado"] == "terminado" and st["figuras"] == 1, st["erro"]
+    assert "non-interactive" not in st["saida"] and "Warning" not in st["saida"]
+    assert st["saida"].strip() == "depois"
+
+
+# o flush() explícito acerta o relógio do escritor: o print logo a seguir não pode ficar à espera
+# de uma escrita seguinte que nunca chega
+SLEEPER = "import sys, time\nsys.stdout.flush()\nprint('a dormir')\ntime.sleep(30)\n"
+
+
+def _wait_output(job, text, s=3.0):
+    end = time.monotonic() + s
+    while time.monotonic() < end:
+        st = runner.job_status(job)
+        if text in st["saida"]:
+            return st
+        time.sleep(0.05)
+    return runner.job_status(job)
+
+
+def test_output_is_live_before_long_computation(env):
+    j = runner.start_job(recipe(env, SLEEPER),
+                         ctx_json())
+    st = _wait_output(j, "a dormir")
+    assert st["estado"] == "a correr" and "a dormir" in st["saida"]
+    runner.stop_job(j)
+
+
+def test_output_kept_when_stopped(env):
+    j = runner.start_job(recipe(env, SLEEPER),
+                         ctx_json())
+    _wait_output(j, "a dormir")
+    assert runner.stop_job(j) is True
+    st = wait(j, 5)
+    assert st["estado"] == "parado" and "a dormir" in st["saida"]
+
+
+def test_output_kept_on_timeout(env):
+    src = "import sys\nsys.stdout.flush()\nprint('antes do ciclo')\nwhile True:\n    pass\n"
+    st = wait(runner.start_job(recipe(env, src), ctx_json(), timeout=3), 20)
+    assert st["estado"] == "tempo esgotado" and "antes do ciclo" in st["saida"]
+
+
 def test_receita_data_in_child(env):
     src = ("import matplotlib.pyplot as plt\nimport receita\n"
            "ds = receita.campos(['t'], [500])\n"
@@ -232,3 +280,38 @@ def test_old_job_dirs_cleaned(env):
     j = runner.start_job(recipe(env, "print(1)\n"), ctx_json())
     assert not old.exists() and recent.exists()
     wait(j)
+
+
+@pytest.mark.parametrize("how", ["parado", "tempo esgotado"])
+def test_pending_output_kept_on_stop_and_timeout(tmp_path, how):
+    # texto que o filho já enviou mas o pai ainda não leu quando chega o «Parar» ou o limite
+    import multiprocessing as mp
+    recv, send = mp.Pipe(duplex=False)
+    job = runner._Job("dddddddddddd", tmp_path / "r.py", tmp_path,
+                      timeout=0 if how == "tempo esgotado" else 60)
+    job.proc = _FakeProc()
+    send.send(("saida", "a dormir\n"))
+    send.send(("fase", "A correr…"))
+    send.send(("saida", "mais\n"))
+    if how == "parado":
+        job.stop.set()
+    t0 = time.monotonic()
+    runner._watch(job, recv)
+    send.close()
+    assert job.estado == how and job.saida == "a dormir\nmais\n"
+    assert time.monotonic() - t0 < 5
+
+
+def test_output_many_small_pieces_keeps_the_tail(tmp_path):
+    job = runner._Job("eeeeeeeeeeee", tmp_path / "r.py", tmp_path, timeout=5)
+    assert job.saida == ""
+    job.add_output("olá\n")
+    assert job.saida == "olá\n"
+    full = "olá\n" + "".join(f"{i}\n" for i in range(120_000))
+    for i in range(120_000):
+        job.add_output(f"{i}\n")
+        if i == 1000:
+            assert job.saida == full[:len(job.saida)]
+    out = job.saida
+    assert len(out) == runner.MAX_OUT and out.startswith(runner.CUT)
+    assert out == runner.CUT + full[len(full) - (runner.MAX_OUT - len(runner.CUT)):]

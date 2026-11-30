@@ -48,7 +48,8 @@ class _Job:
         self.estado = "a correr"
         self.fase = "A iniciar…"
         self.figuras = 0
-        self.saida = ""
+        self._parts: list[str] = []         # saída por juntar (ver ``saida``)
+        self._size = 0
         self.erro: dict | None = None
         self.aviso: str | None = None
         self.stop = threading.Event()
@@ -56,10 +57,23 @@ class _Job:
         self.thread: threading.Thread | None = None
 
     def add_output(self, s: str) -> None:
-        out = self.saida + s
+        # cada linha impressa chega numa mensagem: juntar só quando se lê (ou quando cresce
+        # muito) evita copiar os 200 000 caracteres a cada linha
+        self._parts.append(s)
+        self._size += len(s)
+        if self._size > 2 * MAX_OUT:
+            self._join()
+
+    def _join(self) -> str:
+        out = "".join(self._parts)
         if len(out) > MAX_OUT:
             out = CUT + out[len(out) - (MAX_OUT - len(CUT)):]
-        self.saida = out
+        self._parts, self._size = ([out] if out else []), len(out)
+        return out
+
+    @property
+    def saida(self) -> str:
+        return self._join() if len(self._parts) != 1 else self._parts[0]
 
 
 _lock = threading.Lock()
@@ -70,6 +84,10 @@ _current: str | None = None
 # ===================================================================== filho
 class _PipeWriter(io.TextIOBase):
     """``stdout``/``stderr`` do filho: junta o texto e envia-o ao pai em blocos.
+
+    Envia logo que chega uma linha completa (ou um bloco grande, ou passados 0,3 s desde o
+    último envio): um ``print`` antes de um cálculo demorado aparece já no ecrã e não se perde
+    se o professor carregar em «Parar».
 
     Um ``Connection`` não é seguro entre threads, e a receita (ou uma biblioteca) pode escrever
     de várias threads: todo o envio ao pai passa por :meth:`send`, que serializa com um lock.
@@ -96,7 +114,8 @@ class _PipeWriter(io.TextIOBase):
         with self.lock:
             self.buf.append(s)
             self.size += len(s)
-            if self.size >= self.CHUNK or time.monotonic() - self.last >= self.EVERY:
+            if ("\n" in s or self.size >= self.CHUNK
+                    or time.monotonic() - self.last >= self.EVERY):
                 self.flush()
         return len(s)
 
@@ -110,9 +129,14 @@ class _PipeWriter(io.TextIOBase):
             self.last = time.monotonic()
 
 
+def _no_show(*args, **kwargs) -> None:
+    """``plt.show`` no filho: as figuras abertas são gravadas no fim da receita."""
+
+
 def _child(path: str, ctx_json: dict, outdir: str, conn) -> None:
     """Corpo do processo filho (tem de ser importável: o contexto é ``spawn``)."""
     import runpy
+    import warnings
 
     import matplotlib
     matplotlib.use("Agg")
@@ -125,6 +149,10 @@ def _child(path: str, ctx_json: dict, outdir: str, conn) -> None:
     from .errors import blocked_get_test_data, format_error
 
     metpy.cbook.get_test_data = blocked_get_test_data
+    # as receitas da galeria acabam em plt.show(): aqui as figuras são gravadas no fim, por isso
+    # mostrar é um «não faz nada» silencioso (sem o aviso do Agg «non-interactive» na saída)
+    plt.show = _no_show
+    warnings.filterwarnings("ignore", message=".*non-interactive, and thus cannot be shown")
     recipe = Path(path)
     erro, k, receita = None, 0, None
     old_out, old_err = sys.stdout, sys.stderr
@@ -194,6 +222,23 @@ def _handle(job: _Job, kind: str, val) -> bool:
     return False
 
 
+def _drain(job: _Job, conn, limit: float = 2.0) -> None:
+    """Guarda o texto que o filho já enviou e o pai ainda não leu (depois de o matar).
+
+    O filho está morto e o pai não tem a ponta de escrita: o tubo acaba em EOF, por isso o ciclo
+    termina sempre; o limite de tempo é só uma segurança. Fases e ``fim`` tardios são ignorados.
+    """
+    end = time.monotonic() + limit
+    try:
+        while time.monotonic() < end and conn.poll(0):
+            kind, val = conn.recv()
+            if kind == "saida":
+                with _lock:
+                    job.add_output(str(val))
+    except Exception:  # noqa: BLE001 — EOF ou mensagem cortada a meio: fica o que já se leu
+        pass
+
+
 def _watch(job: _Job, conn) -> None:
     """Lê o tubo até ao ``fim``, até o filho morrer, ao «Parar» ou ao limite de tempo.
 
@@ -235,6 +280,8 @@ def _watch(job: _Job, conn) -> None:
         if final == "fim":
             proc.join(KILL_AFTER)
         _kill(proc)
+        if final in ("parado", "tempo esgotado"):
+            _drain(job, conn)
         with _lock:
             job.t1 = time.monotonic()
             if final == "fim":
