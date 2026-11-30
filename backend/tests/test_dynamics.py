@@ -101,3 +101,66 @@ def test_smooth_keeps_nan():
     a[5, 5] = np.nan
     out = dynamics.smooth(a, 1.0, np.arange(40, 45, 0.25))
     assert np.isnan(out[5, 5]) and np.isfinite(out[6, 6])
+
+
+# ------------------------------------------------------------------ Task 2: thermodynamics, PV, moisture
+def test_theta_w_equals_t_at_1000_saturated():
+    tw = dynamics.theta_w(np.array([285.0]), np.array([285.0 - 273.15]), 1000.0)
+    np.testing.assert_allclose(tw, 285.0 - 273.15, atol=0.05)
+
+
+def test_pv_at_rest():
+    P = np.array([850.0, 700.0, 500.0])
+    th = (300.0 + 0.05 * (1000.0 - P))[:, None, None] * np.ones((3,) + LA.shape)
+    zero = np.zeros_like(th)
+    pv = dynamics.pv_isobaric(th, zero, zero, P, LATS, LONS)
+    f = 2 * OMEGA * np.sin(np.radians(LA))
+    expected = G * f * 0.05 / 100.0 * 1e6          # −g·f·∂θ/∂p, ∂θ/∂p = −0.05 K/hPa
+    assert pv.shape == LA.shape
+    np.testing.assert_allclose(pv, expected, rtol=0.02)
+    assert (pv > 0).all()
+
+
+def _profile(val):
+    P = np.array([1000.0, 925.0, 850.0, 700.0, 500.0, 300.0])
+    return P, np.full((len(P),) + LA.shape, val)
+
+
+def test_ivt_uniform_profile():
+    P, q = _profile(0.005)
+    _, u = _profile(10.0)
+    _, v = _profile(0.0)
+    iu, iv = dynamics.ivt(q, u, v, P, np.full(LA.shape, 1013.0))
+    np.testing.assert_allclose(iu, 0.005 * 10 * 70000 / G, rtol=1e-6)
+    np.testing.assert_allclose(iv, 0.0, atol=1e-9)
+
+
+def test_ivt_ignores_levels_below_ground():
+    P, q = _profile(0.005)
+    _, u = _profile(10.0)
+    iu, _ = dynamics.ivt(q, u, np.zeros_like(u), P, np.full(LA.shape, 800.0))
+    np.testing.assert_allclose(iu, 0.005 * 10 * (80000 - 30000) / G, rtol=0.02)
+
+
+def test_mfc_sign():
+    D = 1e-5
+    x, y = _local_xy()
+    mfc = dynamics.moisture_flux_convergence(np.full_like(LA, 0.008), -D * x, -D * y, LATS, LONS)
+    assert (_interior(mfc) > 0).all()
+    np.testing.assert_allclose(_interior(mfc), 0.008 * 2 * D * 1000 * 43200, rtol=0.05)
+
+
+def test_q_from_rh_roundtrip():
+    from app.products import rh_from_q
+    t = np.array([280.0])
+    q = dynamics.q_from_rh(t, np.array([70.0]), 850.0)
+    np.testing.assert_allclose(rh_from_q(t, q, 850.0), 70.0, atol=0.5)
+
+
+def test_apparent_temp_mild_is_t():
+    ta = dynamics.apparent_temp(np.array([288.15]), np.array([50.0]), np.array([2.0]))
+    np.testing.assert_allclose(ta, 15.0, atol=0.1)
+
+
+def test_theta():
+    np.testing.assert_allclose(dynamics.theta(np.array([280.0]), 1000.0), 280.0, rtol=1e-6)

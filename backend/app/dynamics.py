@@ -124,3 +124,72 @@ def frontogenesis(theta, u, v, lats, lons) -> np.ndarray:
     dx, dy = grid_deltas(lats, lons)
     return mpcalc.frontogenesis(_q(theta, "K"), _q(u, "m/s"), _q(v, "m/s"),
                                 dx=dx, dy=dy).m_as("K/m/s")
+
+
+# ------------------------------------------------------------------ thermodynamics and PV
+def theta(t, p_hpa) -> np.ndarray:
+    """Potential temperature (K)."""
+    return mpcalc.potential_temperature(float(p_hpa) * units.hPa, _q(t, "K")).m_as("K")
+
+
+def theta_w(t, td_c, p_hpa) -> np.ndarray:
+    """Wet-bulb potential temperature θw (°C)."""
+    tw = mpcalc.wet_bulb_potential_temperature(float(p_hpa) * units.hPa, _q(t, "K"),
+                                               _q(td_c, "degC"))
+    return tw.m_as("degC")
+
+
+def q_from_rh(t_k, rh_pct, p_hpa) -> np.ndarray:
+    """Specific humidity (kg/kg) from relative humidity — the inverse of ``products.rh_from_q``."""
+    tc = np.asarray(t_k, np.float64) - 273.15
+    e = np.clip(np.asarray(rh_pct, np.float64), 0, 100) / 100 * 6.112 * np.exp(17.67 * tc / (tc + 243.5))
+    return 0.622 * e / (np.asarray(p_hpa, np.float64) - 0.378 * e)
+
+
+def pv_isobaric(th3, u3, v3, p3_hpa, lats, lons) -> np.ndarray:
+    """Isobaric (baroclinic) Ertel PV in PVU at the middle of three levels.
+
+    ``th3``, ``u3``, ``v3``: (3, lat, lon) at [below, level, above]; ``p3_hpa``: those levels."""
+    dx, dy = grid_deltas(lats, lons)
+    lat = _lat2d(lats, lons) * units.degree
+    P = np.asarray(p3_hpa, np.float64)[:, None, None] * units.hPa
+    pv = mpcalc.potential_vorticity_baroclinic(_q(th3, "K"), P, _q(u3, "m/s"), _q(v3, "m/s"),
+                                               dx=dx[None], dy=dy[None], latitude=lat)
+    return pv[1].m_as("K*m^2/kg/s") * 1e6
+
+
+# ------------------------------------------------------------------ moisture
+def moisture_flux_convergence(q, u, v, lats, lons) -> np.ndarray:
+    """−∇·(qV) in g kg⁻¹ (12 h)⁻¹: positive = convergence. ``q`` in kg/kg."""
+    q = np.asarray(q, np.float64)
+    d = divergence(q * np.asarray(u, np.float64), q * np.asarray(v, np.float64), lats, lons)
+    return -d * 1000.0 * 43200.0
+
+
+def ivt(q3, u3, v3, p_hpa, sp_hpa):
+    """Integrated vapour transport (kg m⁻¹ s⁻¹): ∫ q·V dp / g over the given levels.
+
+    Levels in decreasing pressure; the part of each layer below the surface (p > sp) is left
+    out, the layer cut by the surface counting only from sp upwards."""
+    P = np.asarray(p_hpa, np.float64)
+    q3 = np.asarray(q3, np.float64)
+    fu, fv = q3 * np.asarray(u3, np.float64), q3 * np.asarray(v3, np.float64)
+    sp = np.asarray(sp_hpa, np.float64) if sp_hpa is not None else np.full(q3.shape[1:], np.inf)
+    out_u = np.zeros(q3.shape[1:])
+    out_v = np.zeros(q3.shape[1:])
+    for k in range(len(P) - 1):
+        p0, p1 = P[k], P[k + 1]                       # p0 > p1
+        bot = np.minimum(p0, sp)
+        dp = np.clip(bot - p1, 0, None)               # hPa of the layer above ground
+        w = np.clip((p0 - bot) / (p0 - p1), 0, 1)     # where the bottom moved up to the surface
+        for f, out in ((fu, out_u), (fv, out_v)):
+            fb = f[k] + w * (f[k + 1] - f[k])
+            out += np.nan_to_num(0.5 * (fb + f[k + 1]) * dp)
+    return out_u * 100.0 / G, out_v * 100.0 / G
+
+
+def apparent_temp(t2m_k, rh2m_pct, wind10_ms) -> np.ndarray:
+    """Apparent temperature (°C): heat index when hot, wind chill when cold, else T."""
+    ta = mpcalc.apparent_temperature(_q(t2m_k, "K"), _q(rh2m_pct, "percent"),
+                                     _q(wind10_ms, "m/s"), mask_undefined=False)
+    return np.asarray(ta.m_as("degC"), np.float64)
