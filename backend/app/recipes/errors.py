@@ -58,9 +58,15 @@ def format_error(exc: BaseException, recipe_path: Path, datasets: list = ()) -> 
          "dica": "", "detalhes": ""}
     if isinstance(exc, SyntaxError):
         n = exc.lineno
+        text = (exc.text or "").rstrip("\n")
+        codigo = text.strip()
+        # o código mostrado vem sem a indentação (um tab conta como um carácter, como no
+        # offset do Python): a coluna passa a contar a partir do primeiro carácter visível
+        col = exc.offset
+        if col is not None:
+            col = max(1, col - (len(text) - len(text.lstrip())))
         d.update(titulo=f"Erro de sintaxe na linha {n}" if n else "Erro de sintaxe",
-                 mensagem=exc.msg or str(exc), linha=n, coluna=exc.offset,
-                 codigo=(exc.text or "").rstrip("\n").strip())
+                 mensagem=exc.msg or str(exc), linha=n, coluna=col, codigo=codigo)
         return d
     if isinstance(exc, ReceitaErro):
         d.update(titulo="A receita não pôde obter os dados", mensagem=str(exc))

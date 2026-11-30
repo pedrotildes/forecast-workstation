@@ -68,6 +68,23 @@ def test_syntax_error_line(tmp_path):
     assert d["titulo"].startswith("Erro de sintaxe na linha 2")
 
 
+@pytest.mark.parametrize("indent", ["    ", "\t", "  \t "])
+def test_syntax_error_caret_on_indented_line(tmp_path, indent):
+    # o código mostrado vem sem a indentação: a coluna tem de contar a partir dele
+    f = tmp_path / "r.py"
+    f.write_text(f"if True:\n{indent}x = (1 +\n")
+    with pytest.raises(SyntaxError) as ei:
+        runpy.run_path(str(f))
+    d = format_error(ei.value, f)
+    assert d["linha"] == 2 and d["codigo"] == "x = (1 +"
+    assert d["codigo"][d["coluna"] - 1] == "("      # CPython 3.12: «'(' was never closed»
+    f.write_text("if True:\n    x = = 3\n")
+    with pytest.raises(SyntaxError) as ei:
+        runpy.run_path(str(f))
+    d = format_error(ei.value, f)
+    assert d["codigo"] == "x = = 3" and d["codigo"][d["coluna"] - 1] == "="
+
+
 def test_runtime_error_points_to_recipe_line(tmp_path):
     d = err(tmp_path, "import numpy as np\n\nnp.zeros(3)[7]\n")
     assert d["linha"] == 3 and d["codigo"] == "np.zeros(3)[7]" and "IndexError" in d["titulo"]
