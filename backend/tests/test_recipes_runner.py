@@ -149,6 +149,9 @@ def test_get_test_data_blocked(env):
     src = "from metpy.cbook import get_test_data\nget_test_data('x.nc')\n"
     st = wait(runner.start_job(recipe(env, src), ctx_json()))
     assert st["estado"] == "erro" and "dados de teste do MetPy" in st["erro"]["mensagem"]
+    # «troque esta linha»: a linha tem de aparecer (sem traceback)
+    assert st["erro"]["linha"] == 2 and st["erro"]["codigo"] == "get_test_data('x.nc')"
+    assert not st["erro"]["detalhes"]
 
 
 def test_cwd_is_recipes_folder(env):

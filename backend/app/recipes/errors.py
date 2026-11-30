@@ -68,10 +68,14 @@ def format_error(exc: BaseException, recipe_path: Path, datasets: list = ()) -> 
         d.update(titulo=f"Erro de sintaxe na linha {n}" if n else "Erro de sintaxe",
                  mensagem=exc.msg or str(exc), linha=n, coluna=col, codigo=codigo)
         return d
-    if isinstance(exc, ReceitaErro):
-        d.update(titulo="A receita não pôde obter os dados", mensagem=str(exc))
-        return d
     frames = [f for f in traceback.extract_tb(exc.__traceback__) if _same(f.filename, recipe_path)]
+    if isinstance(exc, ReceitaErro):
+        # só a mensagem, sem traceback; mas com a linha da receita que pediu os dados (a do
+        # get_test_data diz «troque esta linha», por isso a linha tem de aparecer)
+        d.update(titulo="A receita não pôde obter os dados", mensagem=str(exc))
+        if frames:
+            d.update(linha=frames[-1].lineno, codigo=(frames[-1].line or "").strip())
+        return d
     msg = str(exc.args[0]) if isinstance(exc, KeyError) and exc.args else str(exc)
     d["mensagem"] = msg
     d["dica"] = _hint(exc, datasets)

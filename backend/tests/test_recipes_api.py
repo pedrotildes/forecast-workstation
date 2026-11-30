@@ -118,3 +118,18 @@ def test_units_hint(tmp_path):
 def test_get_test_data_blocked():
     with pytest.raises(ReceitaErro, match="dados de teste do MetPy"):
         errors.blocked_get_test_data("narr_example.nc")
+
+
+def test_receitaerro_points_to_recipe_line(tmp_path, fake_env):
+    # erro de dados dentro de receita.campos: a linha da receita aparece, sem traceback
+    api.install(ctx())
+    d = err(tmp_path, "import receita\n\nds = receita.campos(['t'], [850])\nreceita.campos(['xyz'])\n")
+    assert d["linha"] == 4 and d["codigo"] == "receita.campos(['xyz'])"
+    assert d["titulo"] == "A receita não pôde obter os dados" and not d["detalhes"]
+
+
+def test_get_test_data_points_to_recipe_line(tmp_path):
+    d = err(tmp_path, "from app.recipes.errors import blocked_get_test_data as get_test_data\n"
+                      "x = 1\n    \nget_test_data('narr_example.nc', False)\n")
+    assert d["linha"] == 4 and d["codigo"] == "get_test_data('narr_example.nc', False)"
+    assert "troque esta linha" in d["mensagem"] and not d["detalhes"]
