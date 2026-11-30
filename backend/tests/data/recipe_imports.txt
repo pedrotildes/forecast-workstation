@@ -1,0 +1,10 @@
+cartopy
+datetime
+itertools
+matplotlib
+metpy
+mpl_toolkits
+numpy
+pandas
+scipy
+xarray

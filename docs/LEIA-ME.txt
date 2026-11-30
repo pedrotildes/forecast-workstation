@@ -36,9 +36,42 @@ originais (GRIB2):
     tropopausa, jato, nuvens, movimento vertical e correntes de ar
     (trajetórias) — animada no tempo, com exportação de imagens, vídeo
     e página interativa (PT ou EN).
+  • Receitas: scripts MetPy (exemplos da galeria ou teus) que correm
+    dentro da aplicação com os dados dos modelos ou de um caso arquivado.
 
 IMPORTANTE: a aplicação PRECISA de ligação à Internet para funcionar
 (vai buscar os dados dos modelos, satélite e radar em tempo real).
+
+PRÓXIMA VERSÃO
+  • Novo separador «Receitas»: corre scripts MetPy (os exemplos da
+    galeria e os teus) dentro da aplicação, com os dados que ela já
+    tem — a previsão atual de um modelo ou um evento arquivado. A
+    receita nunca vai buscar dados a servidores externos a meio de uma
+    aula.
+  • Uma receita é um ficheiro .py normal, na pasta «Receitas Forecast»
+    dentro de Documentos, que começa por um cabeçalho com o nome, a
+    descrição, o local (região, ponto ou linha A→B) e os parâmetros.
+    A aplicação mostra o formulário a partir do cabeçalho: escolhe-se
+    o modelo, a corrida, o local e os parâmetros e carrega-se em
+    «Correr», sem tocar no código.
+  • Para adaptar um exemplo da galeria basta trocar a leitura dos
+    dados por uma linha do módulo «receita»: campos numa região
+    (xarray, com unidades), sondagem num ponto (do modelo ou da
+    radiossonda mais próxima), corte entre dois pontos e série
+    temporal num ponto (pandas).
+  • Seis receitas para começar, adaptadas da galeria MetPy: Skew-T
+    avançado (parcela, CAPE/CIN e hodógrafa), mapa de quatro painéis,
+    corte vertical θ, vento e humidade, análise isentrópica, Q-vectors
+    e forçamento, e meteograma.
+  • Botões «Abrir no editor», «Duplicar», «Abrir pasta» e «Restaurar
+    exemplos». As figuras guardam-se em PNG (300 dpi) ou PDF; o texto
+    que a receita imprime aparece por baixo das figuras e os erros
+    indicam a linha da receita. «Parar» interrompe uma receita, e cada
+    uma tem um limite de 5 minutos.
+  • O guia completo está na própria pasta, no ficheiro «_LEIA-ME.txt».
+  Se já tinhas uma versão anterior, substitui-a por esta (os dados e os
+  eventos arquivados mantêm-se; as receitas que editaste nunca são
+  reescritas).
 
 VERSÃO 1.8.0 (30/11/2026)
   • Mapas → novo grupo «Dinâmica», calculado com o MetPy (Unidata):

@@ -43,14 +43,32 @@ jobs:
 
       # A green build is not enough: start the frozen app headless and require
       # /api/health to answer (catches missing modules / native libraries).
-      - name: Smoke test (start bundle, render a map, a sounding and a cross-section)
+      - name: Smoke test (start bundle, render a map, a sounding and a cross-section, run the recipes)
         run: |
           if [ "$RUNNER_OS" = "macOS" ]; then
             EXE="backend/dist/Forecast Workstation.app/Contents/MacOS/ForecastWorkstation"
           else
             EXE="backend/dist/ForecastWorkstation/ForecastWorkstation.exe"
           fi
-          FORECAST_HEADLESS=1 "$EXE" &
+          # Recipes folder for the bundle: _importa_tudo imports every module the MetPy
+          # scripts import (backend/tests/data/recipe_imports.txt), plus the six starter
+          # recipes. The «_» hides it from the list, but /api/recipes/run accepts it by id.
+          REC=$(python -c "import os; print(os.path.abspath('smoke-receitas'))")
+          PYTHONUTF8=1 python - "$REC" <<'EOF'
+          import shutil, sys
+          from pathlib import Path
+          rec = Path(sys.argv[1])
+          rec.mkdir()
+          mods = Path("backend/tests/data/recipe_imports.txt").read_text(encoding="utf-8").split()
+          rec.joinpath("_importa_tudo.py").write_text(
+              "# Receita: Importa tudo\n# Dados: região\n"
+              + "".join(f"import {m}\n" for m in mods)
+              + "import matplotlib.pyplot as plt\n\n"
+              + f"print({len(mods)}, 'módulos importados')\nplt.plot([0])\n", encoding="utf-8")
+          for f in Path("receitas").glob("*.py"):
+              shutil.copy2(f, rec / f.name)
+          EOF
+          FORECAST_HEADLESS=1 FORECAST_RECEITAS="$REC" "$EXE" &
           B=http://127.0.0.1:8766
           up=0
           for i in $(seq 1 90); do curl -sf $B/api/health && { up=1; break; }; sleep 2; done
@@ -65,6 +83,39 @@ jobs:
           # 3-D model frame (derived fields on the height grid, binary FW3D)
           curl -sf -o s3d.bin "$B/api/scene3d/frame.bin?model=ecmwf&run=$RUN&step=24&lat0=35&lat1=44&lon0=-10&lon1=4"
           python -c "import sys; print('3-D frame OK') if open('s3d.bin','rb').read(4) == b'FW3D' else sys.exit('s3d.bin is not a FW3D frame')"
+          # Recipes in the bundle's spawn child (ECMWF, same run, step 24): each must end
+          # «terminado» with at least one figure.
+          PYTHONUTF8=1 python - "$B" "$RUN" "$REC" <<'EOF'
+          import json, sys, time, urllib.error, urllib.request
+          from pathlib import Path
+          B, RUN, REC = sys.argv[1:4]
+          LISBOA = {"lat": 38.72, "lon": -9.14, "nome": "Lisboa"}
+          MADRID = {"lat": 40.42, "lon": -3.70, "nome": "Madrid"}
+
+          def call(path, body=None):
+              data = None if body is None else json.dumps(body).encode()
+              req = urllib.request.Request(B + path, data=data,
+                                           headers={"Content-Type": "application/json"})
+              try:
+                  with urllib.request.urlopen(req, timeout=60) as r:
+                      return json.load(r)
+              except urllib.error.HTTPError as e:
+                  sys.exit(f"{path}: HTTP {e.code} {e.read().decode(errors='replace')}")
+
+          bad = []
+          # _importa_tudo first: a missing module fails fast
+          for rid in sorted((p.stem for p in Path(REC).glob("*.py")), key=lambda r: (r[0] != "_", r)):
+              job = call("/api/recipes/run", {
+                  "id": rid, "fonte": "previsao", "modelo": "ecmwf", "run": RUN, "passo": 24,
+                  "ponto": LISBOA, "linha": {"a": LISBOA, "b": MADRID}, "regiao": "iberia"})["job"]
+              while (st := call(f"/api/recipes/job/{job}"))["estado"] == "a correr":
+                  time.sleep(2)
+              print(f"{rid}: {st['estado']}, {st['figuras']} figura(s), {st['segundos']} s")
+              if st["estado"] != "terminado" or st["figuras"] < 1:
+                  print(st["erro"], st["saida"][-3000:], sep="\n")
+                  bad.append(rid)
+          sys.exit(f"recipes failed: {bad}" if bad else 0)
+          EOF
 
       - name: Package (macOS)
         if: runner.os == 'macOS'
