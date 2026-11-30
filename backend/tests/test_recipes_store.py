@@ -98,6 +98,14 @@ def test_list_recipes_sorted_hides_underscore(pastas):
     assert recipe_path("_oculta").name == "_oculta.py"
 
 
+def test_list_recipes_hides_appledouble(pastas):
+    # cópias por pen USB/rede (exFAT/SMB) trazem «._Nome.py» do macOS: não são receitas
+    d = ensure_folder()
+    (d / "._a.py").write_bytes(b"\x00\x05\x16\x07\x00\x02\x00\x00Mac OS X")
+    (d / ".oculta.py").write_text("# Receita: Zzz\n")
+    assert [i.id for i in list_recipes()] == ["a", "b"]
+
+
 def test_duplicate_accents_and_collisions(pastas):
     d = ensure_folder()
     (d / "Análise θ.py").write_text("# Receita: Isentrópica\nx = 1\n")

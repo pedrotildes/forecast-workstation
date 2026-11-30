@@ -87,7 +87,7 @@ def list_recipes() -> list[Info]:
     d = ensure_folder()
     out = []
     for p in d.glob("*.py"):
-        if p.name.startswith("_") or not p.is_file():
+        if p.name.startswith(("_", ".")) or not p.is_file():   # «._x.py»: AppleDouble do macOS
             continue
         out.append(parse_header(p.read_text(encoding="utf-8", errors="replace"), p.stem))
     return sorted(out, key=lambda i: i.nome.casefold())
