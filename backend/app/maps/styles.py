@@ -67,7 +67,7 @@ class Style:
 
 
 def rng(a, b, s):
-    return [round(x, 6) for x in np.arange(a, b + s / 2, s)]
+    return [round(x, 6) + 0.0 for x in np.arange(a, b + s / 2, s)]          # + 0.0: no "-0"
 
 
 # --------------------------------------------------------------- palettes
@@ -250,6 +250,34 @@ STYLES.update({
     "tmin_day": Style(fill=temp_fill(-26, 32, 2), contour=Contour(4, "#00305a", 0.7)),
     "tmax_anom": Style(fill=_anom(), contour=Contour(2, "#333", 0.6, levels=[-5, 5])),
     "tmin_anom": Style(fill=_anom(), contour=Contour(2, "#333", 0.6, levels=[-5, 5])),
+})
+
+# ---- dynamics (MetPy): red = PVA / forced ascent / frontogenesis / moisture convergence
+IVT_LEVELS = [100, 150, 200, 250, 300, 400, 500, 600, 750, 1000]
+PV_LEVELS = [0.5, 0.75, 1, 1.5, 2, 3, 4, 6, 8, 10]
+STYLES.update({
+    "theta": Style(fill=Fill(rng(250, 340, 2), _interp(TEMP_ANCHORS[2:-1], 45, "th"),
+                             under="#3a0ca3", over="#ff9ecd"),
+                   contour=Contour(4, "#7a1f00", 0.7, fmt="%d")),
+    "avort": Style(fill=diverging(40, 4), contour=Contour(5, "#444", 0.6)),
+    "avadv": Style(fill=diverging(12, 1.5), contour=Contour(3, "#444", 0.5, labels=False)),
+    "qdiv": Style(fill=diverging(60, 7.5), contour=Contour(15, "#444", 0.5, labels=False)),
+    "fronto": Style(fill=diverging(2.4, 0.3), contour=Contour(0.6, "#444", 0.5, labels=False)),
+    "mfc": Style(fill=diverging(12, 1.5, neg="#7f3b08", pos="#00441b"),
+                 contour=Contour(3, "#444", 0.5, labels=False)),
+    "ageo": Style(fill=Fill(WIND_LEVELS[:12], WIND_COLORS[:11], extend="max", over="#ffe6ff",
+                            transparent_under=True), contour=Contour(10, "#333", 0.6, vmin=10)),
+    "pv": Style(fill=Fill(PV_LEVELS, ["#f1f5f9", "#dbeafe", "#93c5fd", "#fde68a", "#f59e0b",
+                                      "#ea580c", "#b91c1c", "#7f1d1d", "#450a0a"],
+                          extend="max", over="#1c0303", transparent_under=True),
+                contour=Contour(1, "#111", 0.6, levels=[2], labels=False)),
+    "ivt": Style(fill=Fill(IVT_LEVELS, _interp(["#e0f3f8", "#abd9e9", "#74add1", "#fee090",
+                                                "#fdae61", "#f46d43", "#d73027", "#a50026",
+                                                "#67001f"], len(IVT_LEVELS) - 1, "ivt"),
+                           extend="max", over="#3d0014", transparent_under=True),
+                 contour=Contour(250, "#111", 1.4, levels=[250], labels=False)),
+    "thetaw": Style(fill=temp_fill(-8, 28, 2), contour=Contour(2, "#5a189a", 0.8, fmt="%d")),
+    "tapp": Style(fill=temp_fill(-30, 46, 2), contour=Contour(4, "#7a0000", 0.7)),
 })
 
 # Default fill palette for the "Omega" variable: ascent (negative) in green tones

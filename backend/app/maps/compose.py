@@ -6,7 +6,7 @@ import datetime as dt
 import numpy as np
 
 from ..models import FieldUnavailable, Model
-from ..products import VAR_BY_ID, Ctx, Data, evaluate, gather, wind_needs
+from ..products import VAR_BY_ID, VEC_BY_ID, Ctx, Data, evaluate, evaluate_vec, gather, wind_needs
 from ..regions import REGIONS
 
 WEEKDAYS = ["Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom"]
@@ -91,6 +91,37 @@ PRESETS: dict[str, dict] = {
     "clouds": {"name": "Nebulosidade total + pressão MSL", "layers": [
         {"type": "fill", "var": "tcc"},
         {"type": "contour", "var": "msl", "color": "#0b3c8c"}]},
+    # ---- dynamics (MetPy)
+    "avadv500": {"name": "500 hPa: advecção de vorticidade + geopotencial", "group": "Dinâmica", "layers": [
+        {"type": "fill", "var": "avadv", "level": 500},
+        {"type": "contour", "var": "gh", "level": 500},
+        {"type": "wind", "level": 500, "style": "barbs"}]},
+    "qvec700": {"name": "700 hPa: Q-vectors e forçamento vertical", "group": "Dinâmica", "layers": [
+        {"type": "fill", "var": "qdiv", "level": 700},
+        {"type": "contour", "var": "gh", "level": 700},
+        {"type": "vectors", "var": "qvec", "level": 700}]},
+    "fronto850": {"name": "850 hPa: frontogénese + θ + vento", "group": "Dinâmica", "layers": [
+        {"type": "fill", "var": "fronto", "level": 850},
+        {"type": "contour", "var": "theta", "level": 850},
+        {"type": "wind", "level": 850, "style": "barbs"}]},
+    "thetaw850": {"name": "850 hPa: θw + vento", "group": "Dinâmica", "layers": [
+        {"type": "fill", "var": "thetaw", "level": 850},
+        {"type": "contour", "var": "thetaw", "level": 850},
+        {"type": "wind", "level": 850, "style": "barbs"}]},
+    "ageo300": {"name": "300 hPa: vento ageostrófico + jato", "group": "Dinâmica", "layers": [
+        {"type": "fill", "var": "wspd", "level": 300},
+        {"type": "contour", "var": "gh", "level": 300},
+        {"type": "vectors", "var": "ageo", "level": 300}]},
+    "pv300": {"name": "300 hPa: vorticidade potencial + geopotencial", "group": "Dinâmica", "layers": [
+        {"type": "fill", "var": "pv", "level": 300},
+        {"type": "contour", "var": "gh", "level": 300}]},
+    "ivt": {"name": "IVT: transporte de vapor + pressão MSL", "group": "Dinâmica", "layers": [
+        {"type": "fill", "var": "ivt"},
+        {"type": "contour", "var": "msl"},
+        {"type": "vectors", "var": "ivt"}]},
+    "tapp": {"name": "Temperatura aparente + pressão MSL", "group": "Dinâmica", "layers": [
+        {"type": "fill", "var": "tapp"},
+        {"type": "contour", "var": "msl", "color": "#222222"}]},
 }
 
 
@@ -126,13 +157,22 @@ async def build_job(model: Model, run: dt.datetime, step: int, steps: list[int],
     needs = []
     for ly in layers:
         t = ly.get("type")
-        if t not in ("fill", "contour", "wind", "values"):
+        if t not in ("fill", "contour", "wind", "values", "vectors"):
             continue
         level = int(ly.get("level") or 0)
         ctx = Ctx(model, run, step, steps, level=level, accum=int(ly.get("accum", 3) or 0))
         if t == "wind":
             nd = wind_needs(ctx, level)
             plan.append((ly, ctx, None, nd))
+        elif t == "vectors":
+            var = VEC_BY_ID.get(ly.get("var"))
+            if var is None:
+                raise FieldUnavailable(f"setas desconhecidas: {ly.get('var')}")
+            if var.upper and not level:
+                ctx.level = level = 500
+                ly["level"] = 500
+            nd = var.needs(ctx)
+            plan.append((ly, ctx, var, nd))
         else:
             var = VAR_BY_ID.get(ly.get("var"))
             if var is None:
@@ -161,6 +201,14 @@ async def build_job(model: Model, run: dt.datetime, step: int, steps: list[int],
             out_layers.append({**ly, "u": (u * 1.943844).astype(np.float32),
                                "v": (v * 1.943844).astype(np.float32)})
             labels.append(f"Vento {'10 m' if lv == 0 else f'{lv} hPa'} (kt)")
+        elif ly["type"] == "vectors":
+            u, v = evaluate_vec(var, d)
+            lvl = f" {ctx.level} hPa" if var.upper else ""
+            label = f"{var.name}{lvl} ({var.units})"
+            out_layers.append({**ly, "u": u.astype(np.float32), "v": v.astype(np.float32),
+                               "label": label, "ref": var.ref, "units": var.units,
+                               "color": ly.get("color") or var.color})
+            labels.append(label + " [setas]")
         else:
             arr = evaluate(var, d).astype(np.float32)
             label = _layer_label(ly, var, ctx)

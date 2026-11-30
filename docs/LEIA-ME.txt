@@ -40,6 +40,34 @@ originais (GRIB2):
 IMPORTANTE: a aplicação PRECISA de ligação à Internet para funcionar
 (vai buscar os dados dos modelos, satélite e radar em tempo real).
 
+VERSÃO 1.8.0 (30/11/2026)
+  • Mapas → novo grupo «Dinâmica», calculado com o MetPy (Unidata):
+    – 500 hPa: advecção de vorticidade — a vermelho (PVA), onde o ar
+      tende a subir à frente dos cavados;
+    – 700 hPa: Q-vectors — as setas convergem onde o ar é forçado a
+      subir (vermelho) e divergem onde desce (azul);
+    – 850 hPa: frontogénese — onde as frentes se intensificam;
+    – 850 hPa: θw — as massas de ar e as frentes, como nas cartas
+      do Met Office;
+    – 300 hPa: vento ageostrófico — a circulação na entrada e na
+      saída do jato;
+    – 300 hPa: vorticidade potencial — o ar estratosférico que desce
+      nos cavados (2 PVU destacada);
+    – IVT: transporte de vapor — os rios atmosféricos (a partir de
+      250 kg m⁻¹ s⁻¹);
+    – temperatura aparente — a temperatura sentida, com vento ou calor.
+  • Na composição personalizada há uma linha nova, «Setas» (Q-vectors,
+    vento ageostrófico, vento geostrófico, IVT).
+  • Cortes verticais novos: frontogénese com a circulação no plano do
+    corte (setas com o vento ao longo do corte e o movimento vertical)
+    e momento absoluto M com θe (instabilidade inclinada).
+  • O arquivo de eventos passa a guardar também 1000, 925, 600, 400
+    e 300 hPa nas previsões. Nos eventos arquivados antes desta versão,
+    o vento ageostrófico e a vorticidade potencial a 300 hPa e o IVT
+    só existem nas análises e no ERA5.
+  Se já tinhas uma versão anterior, substitui-a por esta (os dados e os
+  eventos arquivados mantêm-se).
+
 VERSÃO 1.7.0 (29/11/2026)
   • Modelo 3D → nova vista «Correntes de ar»: as trajetórias das
     parcelas de ar calculadas com o vento do arquivo do evento (sem

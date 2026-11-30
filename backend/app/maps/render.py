@@ -173,6 +173,18 @@ def _draw_wind(ax, lats, lons, u, v, layer, region):
              color=color, zorder=5, sizes={"emptybarb": 0.0, "spacing": 0.16, "height": 0.42})
 
 
+def _draw_vectors(ax, lats, lons, u, v, layer, region):
+    """Arrows of a vector diagnostic (Q-vectors, ageostrophic wind, IVT…) with a reference arrow."""
+    density = float(layer.get("density", 1.0))
+    n = max(8, int(region.barbs * density * 0.8))
+    ref = float(layer.get("ref", 10.0))
+    q = ax.quiver(lons, lats, np.nan_to_num(u), np.nan_to_num(v), transform=PC, regrid_shape=n,
+                  color=layer.get("color", "#1b1b1b"), zorder=5, scale_units="inches",
+                  scale=ref / 0.35, width=0.0018, headwidth=4, headlength=4.5, minlength=0.2)
+    ax.quiverkey(q, 0.985, 1.012, ref, f"{ref:g} {layer.get('units', '')}", labelpos="W",
+                 coordinates="axes", fontproperties={"size": 7})
+
+
 @lru_cache(maxsize=16)
 def _land_geoms(region_id: str):
     """Land polygons pre-clipped to the region (clipping the global 10m set is slow)."""
@@ -305,6 +317,8 @@ def render_job(job: dict) -> tuple[bytes, list[float]]:
                                                   "extrema", "levels", "labels", "fmt")})
         elif t == "wind":
             _draw_wind(ax, lats, lons, ly["u"], ly["v"], ly, region)
+        elif t == "vectors":
+            _draw_vectors(ax, lats, lons, ly["u"], ly["v"], ly, region)
         elif t == "values":
             _draw_values(ax, lats, lons, ly["data"], region, ly.get("fmt", "%.0f"))
 

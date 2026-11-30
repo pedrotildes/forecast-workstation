@@ -47,11 +47,15 @@ backend/app/
   grib.py      descodificação ecCodes → grelha lat/lon normalizada
   products.py  catálogo de variáveis (brutas e derivadas: θe, vorticidade,
                advecção, espessura, K, TT, cisalhamento, precip. acumulada…)
+               e das setas (Q-vectors, vento ageostrófico/geostrófico, IVT)
+  dynamics.py  diagnósticos dinâmicos com o MetPy (vorticidade, advecção, Q-vectors,
+               frontogénese, vento geostrófico/ageostrófico, PV isobárica, θw, IVT…)
   regions.py   domínios e projeções (Lambert/Mercator)
   maps/        styles.py (paletas e isolinhas), compose.py (presets → job),
                render.py (Cartopy/Matplotlib)
   sounding/    profile.py (perfil no ponto), analysis.py (MetPy), skewt.py, compare.py
-  xsection.py  cortes verticais ao longo de uma linha A→B (θ, θe, HR, ω, PV de Ertel)
+  xsection.py  cortes verticais ao longo de uma linha A→B (θ, θe, HR, ω, PV de Ertel,
+               frontogénese, momento absoluto M)
   series.py    séries temporais num ponto (todos os passos de uma run)
   meteogram.py meteograma individual e multimodelo
   maps/diff.py mapas de diferenças entre modelos
@@ -86,6 +90,30 @@ frontend/      index.html + app.js + xsect.js + live.js + style.css (sem build)
 - `GET /api/extremes/ens.png?param=p_gt1p5…&region[&step | &d0&d1]` — sinal ECMWF ENS
 - `GET /api/climate/status` — estado da climatologia CPC
 
+## Dinâmica (MetPy)
+
+Os produtos do grupo **Dinâmica** (separador Mapas) são calculados com o
+[MetPy](https://unidata.github.io/MetPy/) (Unidata) sobre os campos de cada modelo, com as
+correções esféricas da grelha lat/lon e uma suavização de ~100 km antes das segundas derivadas:
+
+| Produto | Sombreado | Também |
+|---|---|---|
+| 500 hPa: advecção de vorticidade | advecção de vorticidade absoluta (+ = PVA) | geopotencial, vento |
+| 700 hPa: Q-vectors | forçamento −2∇·Q (+ = subida forçada) | Q-vectors (setas), geopotencial |
+| 850 hPa: frontogénese | frontogénese de Petterssen | θ, vento |
+| 850 hPa: θw | temperatura potencial do bolbo húmido | vento |
+| 300 hPa: vento ageostrófico | velocidade do vento | vento ageostrófico (setas), geopotencial |
+| 300 hPa: vorticidade potencial | PV isobárica (2 PVU destacada) | geopotencial |
+| IVT | transporte de vapor integrado 1000–300 hPa nos 8 níveis do arquivo (250 kg m⁻¹ s⁻¹ destacado) | setas do IVT, pressão MSL |
+| Temperatura aparente | índice de calor / arrefecimento pelo vento | pressão MSL |
+
+As mesmas variáveis (e ainda vorticidade absoluta, convergência do fluxo de humidade e θ) estão no
+construtor de camadas, que ganhou uma linha **Setas** (Q-vectors, vento ageostrófico, vento
+geostrófico, IVT). Vorticidade, divergência e advecção de temperatura também passaram a ser
+calculadas com o MetPy (diferença < 5 % em relação ao cálculo anterior). Nas previsões de eventos
+arquivados antes da versão 1.8 só há 850/700/500/250 hPa: aí o vento ageostrófico e a PV a 300 hPa
+e o IVT ficam indisponíveis (existem nas análises e no ERA5).
+
 ## Cortes verticais
 
 No separador **Sondagens → Corte vertical A→B** (ou em **Mapas**, com «Clique no mapa abre: Corte
@@ -102,6 +130,8 @@ até 100 hPa (GFS 21, ICON-EU 18, ECMWF/AIFS 12) e a barra de tempo percorre os 
 | Movimento vertical | ω (Pa/s; subida a vermelho) | θ, HR 90 % |
 | Vorticidade potencial | PV de Ertel isobárica (PVU) | θ, isotácas ≥ 60 kt, 2 PVU |
 | Temperatura | T (°C) + barbelas | 0 °C, HR 90 % |
+| Frontogénese e circulação | frontogénese de Petterssen (K/100 km/3 h) + setas da circulação no plano (vento ao longo do corte e ω) | θ |
+| Momento absoluto M e θe | θe (K) | M = Vn + f·x (instabilidade simétrica condicional onde θe é mais inclinada do que M) |
 
 Em **Comparar → Corte vertical**, a mesma linha é cortada em cada modelo assinalado à mesma hora
 válida (cada um na run mais recente que a cobre), em painéis empilhados com a mesma escala de cores e
@@ -141,7 +171,7 @@ campos necessários para todos os produtos:
 - **sequência de análises**: todas as runs 00/06/12/18Z iniciadas durante o evento (passo +0 h
   com todos os níveis de pressão, para sondagens; +3 h com os campos principais);
 - **previsões**: as runs 00Z/12Z desde N dias antes, de 6 em 6 h dentro da janela
-  (superfície + 850/700/500/250 hPa).
+  (superfície + 1000/925/850/700/600/500/400/300/250 hPa; até à versão 1.7 só 850/700/500/250).
 - **cadeia de curto prazo**: primeiras 6 h de cada run (pressão, vento, rajada, precipitação,
   T2m), horária no GFS e no ICON-EU;
 - **radar** (RainViewer) de 10 em 10 min enquanto o evento decorre (mosaicos 512 px, z3–z6).
