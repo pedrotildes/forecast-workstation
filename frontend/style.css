@@ -246,6 +246,11 @@ textarea { background: var(--panel-2); border: 1px solid var(--line); border-rad
 .rc-ab { color: var(--accent); padding-bottom: 8px; }
 .rc-panel select:disabled { opacity: .6; }
 .rc-panel .ev-actions button:disabled { opacity: .45; cursor: default; }
+/* «Correr»: the app's primary look when it can be pressed (.ev-actions button would otherwise
+   paint it like the others, dark text on dark grey); flat grey when disabled */
+.rc-panel .ev-actions button.primary { background: var(--accent); color: #04121c; font-weight: 600; }
+.rc-panel .ev-actions button.primary:disabled:not(.busy) { background: var(--panel-2); color: var(--muted);
+  border: 1px solid var(--line); font-weight: 400; filter: none; }
 .rc-panel .ev-actions button.busy { opacity: 1; background: var(--panel-2); color: var(--accent); border: 1px solid var(--accent); }
 .rc-savebox { display: flex; gap: 10px; align-items: end; max-width: 520px; margin: -4px 0 12px;
   background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
@@ -260,9 +265,11 @@ textarea { background: var(--panel-2); border: 1px solid var(--line); border-rad
 .rc-error details { margin-top: 8px; color: var(--muted); }
 .rc-error summary { cursor: pointer; }
 .rc-error details pre { max-height: 320px; overflow: auto; background: #120a0b; padding: 8px 10px; border-radius: 6px; }
-.rc-figs { display: flex; flex-direction: column; gap: 14px; max-width: 1200px; }
-.rc-figs figure { margin: 0; background: #fff; border-radius: 6px; overflow: hidden; cursor: zoom-in; }
-.rc-figs img { width: 100%; display: block; }
+.rc-figs { display: flex; flex-direction: column; align-items: flex-start; gap: 14px; max-width: 1200px; }
+/* natural size (150 dpi) when it fits, never wider than 900 px or the panel; click to zoom */
+.rc-figs figure { margin: 0; background: #fff; border-radius: 6px; overflow: hidden; cursor: zoom-in;
+  max-width: min(100%, 900px); }
+.rc-figs img { display: block; max-width: 100%; height: auto; }
 .rc-figs figcaption { background: var(--panel); color: var(--muted); font-size: 12px; padding: 6px 10px; }
 .rc-out { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px;
   max-width: 900px; max-height: 320px; overflow: auto; margin: 0 0 20px; }

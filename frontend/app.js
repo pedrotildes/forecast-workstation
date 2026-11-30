@@ -652,7 +652,7 @@ async function setTab(tab) {
   $("#timeline").classList.toggle("hidden", panel);
   if (tab === "events") { live.hide(); await showEvents(); return; }
   if (tab === "alerts") { live.hide(); await showAlerts(); return; }
-  if (tab === "recipes") { live.hide(); await showRecipes(); return; }
+  if (tab === "recipes") { live.hide(); status(""); await showRecipes(); return; }   // no maps status here
   if (tab === "cases") { live.hide(); await showCases(); return; }
   if (tab === "live") {
     status("A obter imagens de satélite…");
