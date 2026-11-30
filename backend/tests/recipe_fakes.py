@@ -84,3 +84,30 @@ def make_model(model_id: str) -> FakeModel:
 
 def reset() -> None:
     _MADE.clear()
+
+
+class SemFakeModel(FakeModel):
+    """Como o ICON-EU: um ``asyncio.Semaphore`` do próprio objeto, disputado por vários
+    descarregamentos em paralelo. Um semáforo disputado fica preso ao primeiro event loop."""
+
+    def __init__(self, model_id: str):
+        super().__init__(model_id)
+        import asyncio
+        self._sem = asyncio.Semaphore(1)
+
+    async def fetch(self, run, step, keys, domain) -> dict:
+        import asyncio
+
+        async def one():
+            async with self._sem:
+                await asyncio.sleep(0)
+
+        await asyncio.gather(*(one() for _ in range(4)))
+        return await super().fetch(run, step, keys, domain)
+
+
+def make_sem_model(model_id: str) -> SemFakeModel:
+    key = "sem:" + model_id
+    if key not in _MADE:
+        _MADE[key] = SemFakeModel(model_id)
+    return _MADE[key]

@@ -297,3 +297,36 @@ def test_serie_variaveis(fake_env):
     assert list(df.columns) == ["t2m", "t850"] and set(df.units) == {"t2m", "t850"}
     with pytest.raises(data.ReceitaErro, match="xyz"):
         data.serie(point_ctx(), ["xyz"])
+
+
+# ===================================================================== um só event loop
+@pytest.fixture
+def sem_env(monkeypatch):
+    monkeypatch.setenv("FORECAST_RECEITAS_MODELO", "recipe_fakes:make_sem_model")
+    recipe_fakes.reset()
+    yield
+    recipe_fakes.reset()
+
+
+def test_two_data_calls_share_one_loop(sem_env):
+    # o ICON-EU guarda um asyncio.Semaphore no objeto do modelo: com asyncio.run por chamada,
+    # a segunda chamada disputada falhava com «… is bound to a different event loop»
+    a = data.campos(ctx(), ["t"], [850])
+    b = data.campos(ctx(), ["gh"], [500])
+    assert "t" in a and "gh" in b
+
+
+def test_campos_then_serie_share_one_loop(sem_env):
+    data.campos(point_ctx(), ["t"], [850])
+    df = data.serie(point_ctx(), ["t2m"], horas=6)
+    assert df["t2m"].notna().all()
+
+
+def test_data_call_inside_running_loop_is_receitaerro(fake_env):
+    import asyncio
+
+    async def inside():
+        data.campos(ctx(), ["t"], [850])
+
+    with pytest.raises(data.ReceitaErro, match="asyncio"):
+        asyncio.run(inside())

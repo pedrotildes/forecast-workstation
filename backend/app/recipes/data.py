@@ -8,6 +8,7 @@ que nunca chama ``Model.fetch``: um caso corre sempre igual, com ou sem rede.
 from __future__ import annotations
 
 import asyncio
+import atexit
 import datetime as dt
 import importlib
 import math
@@ -62,6 +63,47 @@ STANDARD = {
 
 class ReceitaErro(Exception):
     """Erro explicado ao professor (em português), sem traceback do interior da aplicação."""
+
+
+# ===================================================================== event loop
+# Um só event loop para todas as chamadas de dados do processo (o filho da receita). NÃO usar
+# asyncio.run por chamada: os modelos guardam estado asyncio no próprio objeto (o ICON-EU tem um
+# asyncio.Semaphore), que fica preso ao primeiro loop em que é disputado; com um loop novo por
+# chamada, a segunda chamada de uma receita falhava com «… is bound to a different event loop».
+_LOOP: asyncio.AbstractEventLoop | None = None
+
+MSG_LOOP = ("Os dados da receita (receita.campos, corte, sondagem, serie) não podem ser pedidos "
+            "dentro de código asyncio (uma função async ou asyncio.run): chame-os no corpo "
+            "normal da receita.")
+
+
+def _close_loop() -> None:
+    global _LOOP
+    loop, _LOOP = _LOOP, None
+    if loop is None or loop.is_closed():
+        return
+    try:
+        loop.run_until_complete(loop.shutdown_asyncgens())
+    except Exception:  # noqa: BLE001 — à saída do processo, fechar é o que importa
+        pass
+    finally:
+        loop.close()
+
+
+def _aio(coro):
+    """Corre ``coro`` até ao fim no event loop persistente do processo (síncrono para a receita)."""
+    global _LOOP
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        pass
+    else:
+        coro.close()
+        raise ReceitaErro(MSG_LOOP)
+    if _LOOP is None or _LOOP.is_closed():
+        _LOOP = asyncio.new_event_loop()
+        atexit.register(_close_loop)
+    return _LOOP.run_until_complete(coro)
 
 
 # ===================================================================== contexto
@@ -445,7 +487,7 @@ def campos(ctx: Ctx, variaveis: list[str], niveis: list[int] | None = None,
 
     dom = domain_for(ctx, kind)
     try:
-        got = asyncio.run(m.fetch(ctx.run, ctx.passo, keys, dom))
+        got = _aio(m.fetch(ctx.run, ctx.passo, keys, dom))
     except FieldUnavailable as e:
         raise ReceitaErro(str(e)) from None
     except (OSError, httpx.HTTPError) as e:
@@ -569,7 +611,7 @@ def sondagem(ctx: Ctx, observada: bool = False):
                               f"a mais próxima é {_nome_estacao(perto)}, a {d:.0f} km.")
         nome = _nome_estacao(sid)
         try:
-            prof = asyncio.run(obs.get_obs(sid, ctx.valido))
+            prof = _aio(obs.get_obs(sid, ctx.valido))
         except (OSError, httpx.HTTPError) as e:
             raise ReceitaErro(f"Não foi possível obter a sondagem de {nome}: {e}") from None
         if prof is None:
@@ -586,7 +628,7 @@ def sondagem(ctx: Ctx, observada: bool = False):
                           "não há sondagem do modelo." if ctx.fonte == "caso"
                           else f"{m.name} não tem níveis de pressão.")
     try:
-        s = asyncio.run(get_profile(m, ctx.run, ctx.passo, lat, lon))
+        s = _aio(get_profile(m, ctx.run, ctx.passo, lat, lon))
     except FieldUnavailable as e:
         raise ReceitaErro(str(e)) from None
     except (OSError, httpx.HTTPError) as e:
@@ -656,7 +698,7 @@ def serie(ctx: Ctx, variaveis: list[str] | None = None, horas: int = 120):
         return jobs, await asyncio.gather(*(one(m, r, s) for _, m, r, s in jobs))
 
     try:
-        jobs, got = asyncio.run(go())
+        jobs, got = _aio(go())
     except FieldUnavailable as e:
         raise ReceitaErro(str(e)) from None
     except (OSError, httpx.HTTPError) as e:
