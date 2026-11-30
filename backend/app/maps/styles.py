@@ -67,7 +67,7 @@ class Style:
 
 
 def rng(a, b, s):
-    return [round(x, 6) for x in np.arange(a, b + s / 2, s)]
+    return [round(x, 6) + 0.0 for x in np.arange(a, b + s / 2, s)]          # + 0.0: no "-0"
 
 
 # --------------------------------------------------------------- palettes
@@ -260,9 +260,9 @@ STYLES.update({
                              under="#3a0ca3", over="#ff9ecd"),
                    contour=Contour(4, "#7a1f00", 0.7, fmt="%d")),
     "avort": Style(fill=diverging(40, 4), contour=Contour(5, "#444", 0.6)),
-    "avadv": Style(fill=diverging(40, 5), contour=Contour(10, "#444", 0.5, labels=False)),
-    "qdiv": Style(fill=diverging(30, 3), contour=Contour(6, "#444", 0.5, labels=False)),
-    "fronto": Style(fill=diverging(8, 1), contour=Contour(2, "#444", 0.5, labels=False)),
+    "avadv": Style(fill=diverging(12, 1.5), contour=Contour(3, "#444", 0.5, labels=False)),
+    "qdiv": Style(fill=diverging(60, 7.5), contour=Contour(15, "#444", 0.5, labels=False)),
+    "fronto": Style(fill=diverging(2.4, 0.3), contour=Contour(0.6, "#444", 0.5, labels=False)),
     "mfc": Style(fill=diverging(12, 1.5, neg="#7f3b08", pos="#00441b"),
                  contour=Contour(3, "#444", 0.5, labels=False)),
     "ageo": Style(fill=Fill(WIND_LEVELS[:12], WIND_COLORS[:11], extend="max", over="#ffe6ff",

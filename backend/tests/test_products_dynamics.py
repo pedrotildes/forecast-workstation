@@ -47,7 +47,7 @@ def synth(name, lv, lats, lons, rng=None):
     return np.asarray(f, np.float64)
 
 
-def run(var_id, level=0, model=None, res=0.25, noise=False):
+def run(var_id, level=0, model=None, res=0.25, noise=False, drop=()):
     model = model or fake_model()
     lats = np.arange(30, 50.0001, res)
     lons = np.arange(-10, 10.0001, res)
@@ -58,7 +58,7 @@ def run(var_id, level=0, model=None, res=0.25, noise=False):
     rng = np.random.default_rng(1) if noise else None
     fields = {}
     for (name, lv), st in needs:
-        if not model.has(name, lv):
+        if not model.has(name, lv) or name in drop:
             continue
         fields[((name, lv), st)] = Field(lats, lons, synth(name, lv, lats, lons, rng))
     return evaluate(var, Data(ctx, fields)), lats, lons
@@ -148,3 +148,11 @@ def test_fine_grid_second_derivatives_readable():
         clean, *_ = run(vid, lv, res=0.0625)
         noisy, *_ = run(vid, lv, res=0.0625, noise=True)
         assert np.nanstd(noisy) <= 3 * np.nanstd(clean), vid
+
+
+def test_q_missing_in_delivery_falls_back_to_r():
+    """ICON-EU lists q but its pressure-level files only carry r: IVT and the moisture
+    convergence must use r (with t) instead of failing."""
+    for vid, lv in (("ivt", 0), ("mfc", 850)):
+        a, *_ = run(vid, lv, drop=("q",))
+        assert np.isfinite(a).mean() >= 0.9, vid

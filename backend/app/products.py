@@ -291,9 +291,10 @@ def _neighbours(model, level: int) -> tuple[int, int] | None:
 
 
 def _needs_q(ctx: Ctx, lv: int) -> list[Need]:
-    if ctx.model.has("q", lv):
-        return _k(ctx, "q", level=lv)
-    return _k(ctx, "t", "r", level=lv)
+    """q, and also t and r where the model has r: some files list q but do not carry it
+    (ICON-EU pressure levels), and then q comes from r."""
+    names = (["q"] if ctx.model.has("q", lv) else []) + (["t", "r"] if ctx.model.has("r", lv) else [])
+    return _k(ctx, *names, level=lv)
 
 
 def _q_level(d: Data, lv: int):
@@ -309,6 +310,12 @@ def _ivt_levels(model) -> list[int]:
     return lv
 
 
+# input smoothing (grid points of 0.25°, scaled to the grid) before derivatives: second
+# derivatives (PVA, −2∇·Q, frontogenesis, moisture convergence) need ~100 km to be readable
+SIG_DERIV = 4.0
+SIG_GEO = 3.0
+
+
 def _sm(d: Data, a, sigma):
     return dyn.smooth(a, sigma, d.grid.lats)
 
@@ -319,29 +326,29 @@ def _uv(d: Data, lv, sigma=0.0):
 
 def _avadv(d: Data):
     lv, g = d.ctx.level, d.grid
-    u, v = _uv(d, lv, 1.5)
+    u, v = _uv(d, lv, SIG_DERIV)
     eta = dyn.abs_vorticity(u, v, g.lats, g.lons)
     return dyn.advection(eta, u, v, g.lats, g.lons) * 1e9
 
 
 def _qdiv(d: Data):
     lv, g = d.ctx.level, d.grid
-    u, v = _uv(d, lv, 1.5)
-    q1, q2 = dyn.q_vector(u, v, _sm(d, d("t", lv), 1.5), lv, g.lats, g.lons)
+    u, v = _uv(d, lv, SIG_DERIV)
+    q1, q2 = dyn.q_vector(u, v, _sm(d, d("t", lv), SIG_DERIV), lv, g.lats, g.lons)
     return dyn.qvec_forcing(q1, q2, g.lats, g.lons) * 1e18
 
 
 def _fronto(d: Data):
     lv, g = d.ctx.level, d.grid
-    u, v = _uv(d, lv, 1.5)
-    th = dyn.theta(_sm(d, d("t", lv), 1.5), lv)
+    u, v = _uv(d, lv, SIG_DERIV)
+    th = dyn.theta(_sm(d, d("t", lv), SIG_DERIV), lv)
     return dyn.frontogenesis(th, u, v, g.lats, g.lons) * 1e5 * 10800.0
 
 
 def _ageo(d: Data):
     lv, g = d.ctx.level, d.grid
-    u, v = _uv(d, lv, 1.0)
-    ua, va = dyn.ageostrophic(_sm(d, d("gh", lv), 1.0), u, v, g.lats, g.lons)
+    u, v = _uv(d, lv, SIG_GEO)
+    ua, va = dyn.ageostrophic(_sm(d, d("gh", lv), SIG_GEO), u, v, g.lats, g.lons)
     return np.hypot(ua, va) * KT
 
 
@@ -372,8 +379,8 @@ def _thetaw(d: Data):
 
 def _mfc(d: Data):
     lv, g = d.ctx.level, d.grid
-    u, v = _uv(d, lv, 1.5)
-    q = _sm(d, _q_level(d, lv), 1.5)
+    u, v = _uv(d, lv, SIG_DERIV)
+    q = _sm(d, _q_level(d, lv), SIG_DERIV)
     return dyn.moisture_flux_convergence(q, u, v, g.lats, g.lons)
 
 
@@ -407,18 +414,18 @@ VARS += [
         lambda d: dyn.abs_vorticity(*_uv(d, d.ctx.level), d.grid.lats, d.grid.lons) * 1e5,
         group=DYN, smooth=1.2),
     Var("avadv", "Advecção de vorticidade absoluta (+ = PVA)", "10⁻⁹ s⁻²", True, _wind_speed_needs,
-        _avadv, group=DYN, smooth=1.0),
+        _avadv, group=DYN, smooth=1.5),
     Var("qdiv", "Forçamento vertical −2∇·Q (+ = subida)", "10⁻¹⁸ m kg⁻¹ s⁻¹", True,
-        lambda c: _k(c, "t", "u", "v"), _qdiv, group=DYN, smooth=1.0),
+        lambda c: _k(c, "t", "u", "v"), _qdiv, group=DYN, smooth=1.5),
     Var("fronto", "Frontogénese de Petterssen (+ = frontogénese)", "K/100 km/3 h", True,
-        lambda c: _k(c, "t", "u", "v"), _fronto, group=DYN, smooth=1.0),
+        lambda c: _k(c, "t", "u", "v"), _fronto, group=DYN, smooth=1.5),
     Var("ageo", "Vento ageostrófico", "kt", True, lambda c: _k(c, "gh", "u", "v"), _ageo,
         group=DYN, smooth=0.8),
     Var("pv", "Vorticidade potencial isobárica", "PVU", True, _pv_needs, _pv, group=DYN, smooth=0.8),
     Var("thetaw", "Temperatura potencial do bolbo húmido θw", "°C", True, lambda c: _needs_rh(c),
         _thetaw, group=DYN, smooth=0.8),
     Var("mfc", "Convergência do fluxo de humidade (+ = convergência)", "g/kg/12 h", True,
-        lambda c: _needs_q(c, c.level) + _k(c, "u", "v"), _mfc, group=DYN, smooth=1.0),
+        lambda c: _needs_q(c, c.level) + _k(c, "u", "v"), _mfc, group=DYN, smooth=1.5),
     Var("ivt", "Transporte de vapor integrado (IVT)", "kg m⁻¹ s⁻¹", False, _ivt_needs,
         lambda d: np.hypot(*ivt_components(d)), group=DYN, smooth=0.5),
     Var("tapp", "Temperatura aparente", "°C", False, lambda c: _s(c, "t2m", "d2m", "u10", "v10"),
@@ -446,29 +453,29 @@ class VecVar:
 
 def _qvec(d: Data):
     lv, g = d.ctx.level, d.grid
-    u, v = _uv(d, lv, 1.5)
-    q1, q2 = dyn.q_vector(u, v, _sm(d, d("t", lv), 1.5), lv, g.lats, g.lons)
+    u, v = _uv(d, lv, SIG_DERIV)
+    q1, q2 = dyn.q_vector(u, v, _sm(d, d("t", lv), SIG_DERIV), lv, g.lats, g.lons)
     return q1 * 1e12, q2 * 1e12
 
 
 def _ageo_vec(d: Data):
     lv, g = d.ctx.level, d.grid
-    u, v = _uv(d, lv, 1.0)
-    ua, va = dyn.ageostrophic(_sm(d, d("gh", lv), 1.0), u, v, g.lats, g.lons)
+    u, v = _uv(d, lv, SIG_GEO)
+    ua, va = dyn.ageostrophic(_sm(d, d("gh", lv), SIG_GEO), u, v, g.lats, g.lons)
     return ua * KT, va * KT
 
 
 def _geo_vec(d: Data):
     lv, g = d.ctx.level, d.grid
-    ug, vg = dyn.geostrophic(_sm(d, d("gh", lv), 1.0), g.lats, g.lons)
+    ug, vg = dyn.geostrophic(_sm(d, d("gh", lv), SIG_GEO), g.lats, g.lons)
     return ug * KT, vg * KT
 
 
 VECTORS: list[VecVar] = [
     VecVar("qvec", "Q-vectors", "10⁻¹² m² kg⁻¹ s⁻¹", True, lambda c: _k(c, "t", "u", "v"), _qvec,
-           ref=5, smooth=1.0),
+           ref=2, smooth=1.0),
     VecVar("ageo", "Vento ageostrófico", "kt", True, lambda c: _k(c, "gh", "u", "v"), _ageo_vec,
-           ref=20, smooth=0.8, color="#7b2cbf"),
+           ref=30, smooth=1.0, color="#7b2cbf"),
     VecVar("geo", "Vento geostrófico", "kt", True, lambda c: _k(c, "gh"), _geo_vec, ref=40,
            smooth=0.8),
     VecVar("ivt", "Transporte de vapor (IVT)", "kg m⁻¹ s⁻¹", False, _ivt_needs, ivt_components,

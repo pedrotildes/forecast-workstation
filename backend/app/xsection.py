@@ -511,9 +511,11 @@ def _circulation(fig, ax, sec, top, bottom) -> str:
     w_in, h_in = pos.width * fig.get_figwidth(), pos.height * fig.get_figheight()
     km_per_in = (X[-1] - X[0]) / w_in
     in_per_ln = h_in / math.log(bottom / top)
-    ref_in = 0.35                                   # a 10 m/s along-section wind
-    T = ref_in * km_per_in * 1000.0 / 10.0          # seconds of travel each arrow shows
-    cols_i = np.unique(np.linspace(0, len(X) - 1, 22).round().astype(int))
+    ref_in = 0.30                                   # length of the reference arrow (inches)
+    typical = float(np.nanpercentile(np.abs(np.asarray(sec["ut"], float)) / KT, 90))
+    ref = next((r for r in (5, 10, 20, 30, 40, 50, 60) if r >= 0.8 * typical), 80)
+    T = ref_in * km_per_in * 1000.0 / ref           # seconds of travel each arrow shows
+    cols_i = np.unique(np.linspace(0, len(X) - 1, 20).round().astype(int))
     lev_i = [i for i, p in enumerate(P) if top <= p <= bottom and (len(P) <= 14 or p in
              (1000, 925, 850, 700, 600, 500, 400, 300, 250))]
     XX, PP = np.meshgrid(X[cols_i], P[lev_i])
@@ -527,12 +529,12 @@ def _circulation(fig, ax, sec, top, bottom) -> str:
         V = np.zeros_like(U)
     q = ax.quiver(XX, PP, U, V, angles="uv", scale_units="inches", scale=1.0, color="#111",
                   width=0.0016, headwidth=4, headlength=4.5, zorder=6)
-    ax.quiverkey(q, 0.86, 1.035, ref_in, "10 m/s", labelpos="W", coordinates="axes",
+    ax.quiverkey(q, 0.86, 1.035, ref_in, f"{ref} m/s", labelpos="W", coordinates="axes",
                  fontproperties={"size": 7})
     if w is None:
         return "(ω indisponível neste modelo: só a componente horizontal)"
     one_pa = 1.0 * T / 100.0 / 600.0 * in_per_ln   # length of 1 Pa/s at 600 hPa, inches
-    return f"Escala vertical: ω = 1 Pa/s a 600 hPa ≈ seta de {10 * one_pa / ref_in:.0f} m/s"
+    return f"Escala vertical: ω = 1 Pa/s a 600 hPa ≈ seta de {ref * one_pa / ref_in:.0f} m/s"
 
 
 def _draw_diff(fig, ax, cax, d, kind, name1, name2):
