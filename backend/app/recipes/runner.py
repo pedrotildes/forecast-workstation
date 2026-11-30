@@ -1,0 +1,315 @@
+"""Corre cada receita num processo filho próprio (``spawn``), uma de cada vez.
+
+O filho regista o módulo ``receita``, corre o ficheiro com ``runpy`` e grava as figuras abertas
+(PNG a 150 e 300 dpi e PDF) na pasta do trabalho. Envia ao pai, por uma fila, a fase
+(«A obter dados…», «A correr…»), o texto impresso e, no fim, o número de figuras e o erro.
+O pai lê a fila numa thread por trabalho e mata o filho no limite de tempo ou ao «Parar».
+"""
+from __future__ import annotations
+
+import io
+import multiprocessing as mp
+import os
+import queue
+import re
+import secrets
+import shutil
+import sys
+import threading
+import time
+from pathlib import Path
+
+from ..config import CACHE_DIR
+
+JOBS_DIR = CACHE_DIR / "recipes"
+MAX_OUT = 200_000                    # caracteres de saída guardados (os últimos)
+MAX_AGE = 24 * 3600                  # pastas de trabalhos mais antigas são apagadas
+KILL_AFTER = 3.0                     # segundos entre terminate() e kill()
+POLL = 0.2
+
+CUT = "[…] (saída anterior cortada)\n"
+NO_FIGS = "A receita terminou sem figuras."
+CRASH = "A receita terminou de forma inesperada"
+FMT = {"png": "fig{n}.png", "png300": "fig{n}_300.png", "pdf": "fig{n}.pdf"}
+_ID = re.compile(r"[0-9a-f]{12}")
+
+
+class Busy(Exception):
+    """Já está a correr uma receita."""
+
+
+class _Job:
+    def __init__(self, jid: str, path: Path, outdir: Path, timeout: float):
+        self.id, self.path, self.outdir, self.timeout = jid, path, outdir, timeout
+        self.t0 = time.monotonic()
+        self.t1: float | None = None
+        self.estado = "a correr"
+        self.fase = "A iniciar…"
+        self.figuras = 0
+        self.saida = ""
+        self.erro: dict | None = None
+        self.aviso: str | None = None
+        self.stop = threading.Event()
+        self.proc = None
+        self.thread: threading.Thread | None = None
+
+    def add_output(self, s: str) -> None:
+        out = self.saida + s
+        if len(out) > MAX_OUT:
+            out = CUT + out[len(out) - (MAX_OUT - len(CUT)):]
+        self.saida = out
+
+
+_lock = threading.Lock()
+_jobs: dict[str, _Job] = {}
+_current: str | None = None
+
+
+# ===================================================================== filho
+class _QueueWriter(io.TextIOBase):
+    """``stdout``/``stderr`` do filho: junta o texto e envia-o à fila em blocos."""
+
+    CHUNK = 64 * 1024
+    EVERY = 0.3
+    encoding = "utf-8"
+
+    def __init__(self, q):
+        self.q, self.buf, self.last = q, [], time.monotonic()
+        self.size = 0
+
+    def writable(self) -> bool:
+        return True
+
+    def write(self, s) -> int:
+        s = str(s)
+        self.buf.append(s)
+        self.size += len(s)
+        if self.size >= self.CHUNK or time.monotonic() - self.last >= self.EVERY:
+            self.flush()
+        return len(s)
+
+    def flush(self) -> None:
+        if self.buf:
+            text = "".join(self.buf)
+            self.buf, self.size = [], 0
+            for i in range(0, len(text), self.CHUNK):
+                self.q.put(("saida", text[i:i + self.CHUNK]))
+        self.last = time.monotonic()
+
+
+def _child(path: str, ctx_json: dict, outdir: str, q) -> None:
+    """Corpo do processo filho (tem de ser importável: o contexto é ``spawn``)."""
+    import runpy
+
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    import metpy.cbook
+
+    from . import store
+    from .api import install
+    from .data import Ctx
+    from .errors import blocked_get_test_data, format_error
+
+    metpy.cbook.get_test_data = blocked_get_test_data
+    recipe = Path(path)
+    erro, k, receita = None, 0, None
+    old_out, old_err = sys.stdout, sys.stderr
+    w = _QueueWriter(q)
+    try:
+        receita = install(Ctx.from_json(ctx_json), status=lambda s: q.put(("fase", s)))
+        try:
+            os.chdir(store.recipes_dir())
+        except OSError:
+            os.chdir(recipe.parent)
+        sys.argv = [path]
+        sys.stdout = sys.stderr = w
+        q.put(("fase", "A correr…"))
+        try:
+            runpy.run_path(path, run_name="__main__")
+        except SystemExit as e:
+            if e.code not in (None, 0):
+                raise
+    except BaseException as e:  # noqa: BLE001 — tudo o que a receita lançar vai para o ecrã
+        erro = format_error(e, recipe, getattr(receita, "_datasets", ()))
+    finally:
+        w.flush()
+        sys.stdout, sys.stderr = old_out, old_err
+    nums = plt.get_fignums()
+    if nums:
+        q.put(("fase", "A gravar as figuras…"))
+    try:
+        for n, num in enumerate(nums, 1):
+            fig = plt.figure(num)
+            fig.savefig(Path(outdir) / FMT["png"].format(n=n), dpi=150, bbox_inches="tight")
+            fig.savefig(Path(outdir) / FMT["png300"].format(n=n), dpi=300, bbox_inches="tight")
+            fig.savefig(Path(outdir) / FMT["pdf"].format(n=n), bbox_inches="tight")
+            k = n
+    except Exception as e:  # noqa: BLE001
+        if erro is None:
+            erro = format_error(e, recipe)
+    q.put(("fim", {"figuras": k, "erro": erro}))
+
+
+# ===================================================================== pai
+def _kill(proc) -> None:
+    if proc.is_alive():
+        proc.terminate()
+        proc.join(KILL_AFTER)
+        if proc.is_alive():
+            proc.kill()
+    proc.join(KILL_AFTER)
+
+
+def _crash_error(code) -> dict:
+    return {"titulo": CRASH, "linha": None, "coluna": None, "codigo": "", "dica": "",
+            "mensagem": f"O processo da receita saiu com o código {code}.", "detalhes": ""}
+
+
+def _handle(job: _Job, kind: str, val) -> bool:
+    """Trata uma mensagem do filho. Devolve True no ``fim``."""
+    with _lock:
+        if kind == "fase":
+            job.fase = str(val)
+        elif kind == "saida":
+            job.add_output(str(val))
+        elif kind == "fim":
+            job.figuras = int(val.get("figuras") or 0)
+            job.erro = val.get("erro")
+            return True
+    return False
+
+
+def _watch(job: _Job, q) -> None:
+    global _current
+    proc, deadline = job.proc, job.t0 + job.timeout
+    final = None
+    try:
+        while True:
+            if job.stop.is_set():
+                final = "parado"
+                break
+            left = deadline - time.monotonic()
+            if left <= 0:
+                final = "tempo esgotado"
+                break
+            try:
+                kind, val = q.get(timeout=min(POLL, left))
+            except queue.Empty:
+                if proc.is_alive():
+                    continue
+                # morreu: lê o que ainda estiver no tubo antes de concluir
+                done = False
+                while not done:
+                    try:
+                        kind, val = q.get(timeout=0.5)
+                    except (queue.Empty, EOFError, OSError):
+                        break
+                    done = _handle(job, kind, val)
+                final = "fim" if done else "morreu"
+                break
+            except (EOFError, OSError):
+                final = "morreu"
+                break
+            if _handle(job, kind, val):
+                final = "fim"
+                break
+    finally:
+        if final != "fim" and job.stop.is_set():
+            final = "parado"         # stop_job mata o filho: não é uma morte inesperada
+        if final == "fim":
+            proc.join(KILL_AFTER)
+        _kill(proc)
+        with _lock:
+            job.t1 = time.monotonic()
+            if final == "fim":
+                job.estado = "erro" if job.erro else "terminado"
+                if not job.erro and job.figuras == 0:
+                    job.aviso = NO_FIGS
+            elif final == "morreu":
+                job.estado, job.erro = "erro", _crash_error(proc.exitcode)
+            elif final == "tempo esgotado":
+                job.estado = "tempo esgotado"
+            else:
+                job.estado = "parado"
+            job.fase = {"terminado": "Terminado", "erro": "Erro", "parado": "Parado",
+                        "tempo esgotado": "Tempo esgotado"}.get(job.estado, job.estado)
+            if _current == job.id:
+                _current = None
+        q.close()
+        q.join_thread()
+
+
+def _cleanup_old() -> None:
+    """Apaga as pastas de trabalhos com mais de 24 h (chamado com o _lock)."""
+    if not JOBS_DIR.is_dir():
+        return
+    limit = time.time() - MAX_AGE
+    for d in JOBS_DIR.iterdir():
+        try:
+            if d.is_dir() and d.name != _current and d.stat().st_mtime < limit:
+                shutil.rmtree(d, ignore_errors=True)
+                _jobs.pop(d.name, None)
+        except OSError:
+            pass
+
+
+def start_job(path: Path, ctx_json: dict, timeout: float = 300) -> str:
+    """Começa a receita ``path`` num processo filho; devolve o id do trabalho."""
+    global _current
+    with _lock:
+        cur = _jobs.get(_current) if _current else None
+        if cur is not None and cur.estado == "a correr":
+            raise Busy("Já está a correr uma receita.")
+        _cleanup_old()
+        jid = secrets.token_hex(6)
+        outdir = JOBS_DIR / jid
+        outdir.mkdir(parents=True)
+        real = Path(path).resolve()
+        job = _Job(jid, real, outdir, timeout)
+        mpc = mp.get_context("spawn")
+        q = mpc.Queue()
+        job.proc = mpc.Process(target=_child, args=(str(real), ctx_json, str(outdir), q),
+                               name=f"receita-{jid}", daemon=True)
+        job.proc.start()
+        _jobs[jid] = job
+        _current = jid
+        job.thread = threading.Thread(target=_watch, args=(job, q), name=f"receita-{jid}",
+                                      daemon=True)
+        job.thread.start()
+    return jid
+
+
+def job_status(job: str) -> dict:
+    with _lock:
+        j = _jobs[job]
+        end = j.t1 if j.t1 is not None else time.monotonic()
+        return {"estado": j.estado, "fase": j.fase, "figuras": j.figuras, "saida": j.saida,
+                "erro": j.erro, "aviso": j.aviso, "segundos": round(end - j.t0, 2)}
+
+
+def stop_job(job: str) -> bool:
+    """Para o trabalho (espera até 5 s que o processo morra). False se já não corria."""
+    with _lock:
+        j = _jobs[job]
+        if j.estado != "a correr":
+            return False
+        j.stop.set()
+    if j.proc is not None and j.proc.is_alive():
+        j.proc.terminate()
+    if j.thread is not None:
+        j.thread.join(5)
+    return True
+
+
+def figure_path(job: str, n: int, fmt: str) -> Path:
+    if fmt not in FMT or not _ID.fullmatch(str(job)):
+        raise KeyError(fmt if fmt not in FMT else job)
+    with _lock:
+        j = _jobs[job]
+        if j.estado == "a correr" or not 1 <= int(n) <= j.figuras:
+            raise KeyError(n)
+        p = j.outdir / FMT[fmt].format(n=int(n))
+    if not p.is_file():
+        raise KeyError(n)
+    return p
