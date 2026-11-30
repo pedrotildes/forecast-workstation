@@ -73,5 +73,13 @@ def parse_header(text: str, file_stem: str) -> Info:
             opcoes = None
             if pm.group(3) is not None:
                 opcoes = [_tipo(o) for o in pm.group(3).split(",") if o.strip()]
-            info.params.append(Param(pm.group(1), _tipo(pm.group(2)), opcoes))
+            nome, valor = pm.group(1), _tipo(pm.group(2))
+            if opcoes and valor not in opcoes:
+                # o formulário mostraria a 1.ª opção e a receita receberia o valor inicial:
+                # o valor inicial passa a ser a 1.ª opção, para se ver o que se envia
+                info.avisos.append(f"O valor inicial de «{nome}» ({valor}) não está entre as "
+                                   f"opções ({', '.join(map(str, opcoes))}): foi acrescentado "
+                                   "à lista.")
+                opcoes = [valor, *opcoes]
+            info.params.append(Param(nome, valor, opcoes))
     return info

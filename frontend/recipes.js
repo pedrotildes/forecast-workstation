@@ -60,11 +60,13 @@ export function buildRequest(info, form) {
   return req;
 }
 
-/** How to draw one parameter: a list when the header gives options, else a text field. */
+/** How to draw one parameter: a list when the header gives options, else a text field. A default
+ * that is not among the options comes first in the list, so the form shows what buildRequest sends. */
 export function paramWidget(param) {
   const value = String(param.valor);
   if (Array.isArray(param.opcoes) && param.opcoes.length) {
-    return { tag: "select", options: param.opcoes.map(String), value };
+    const options = param.opcoes.map(String);
+    return { tag: "select", options: options.includes(value) ? options : [value, ...options], value };
   }
   return { tag: "input", value };
 }

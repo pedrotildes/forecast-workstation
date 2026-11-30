@@ -52,6 +52,20 @@ test("paramWidget: opções → select; sem opções → input", () => {
   assert.deepEqual(paramWidget({ nome: "titulo", valor: "Olá", opcoes: [] }), { tag: "input", value: "Olá" });
 });
 
+test("valor inicial fora das opções: o select mostra o mesmo valor que se envia", () => {
+  const pr = { nome: "nivel", valor: 300, opcoes: [850, 700, 500] };
+  const w = paramWidget(pr);
+  assert.deepEqual(w, { tag: "select", options: ["300", "850", "700", "500"], value: "300" });
+  const info = { id: "m", dados: "nenhum", params: [pr] };
+  const base = { fonte: "previsao", modelo: "gfs", run: "2026113000", passo: 0 };
+  assert.equal(buildRequest(info, { ...base, p: {} }).p.nivel, 300);
+  assert.equal(String(buildRequest(info, { ...base, p: {} }).p.nivel), w.value);
+  assert.equal(buildRequest(info, { ...base, p: { nivel: "300" } }).p.nivel, 300);
+  assert.equal(buildRequest(info, { ...base, p: { nivel: "700" } }).p.nivel, 700);
+  // o servidor já põe o valor inicial nas opções: não se repete
+  assert.deepEqual(paramWidget({ ...pr, opcoes: [300, 850, 700, 500] }).options, ["300", "850", "700", "500"]);
+});
+
 test("locationKind segue Dados:, com região por omissão", () => {
   assert.equal(locationKind({ dados: "ponto" }), "ponto");
   assert.equal(locationKind({ dados: "linha" }), "linha");

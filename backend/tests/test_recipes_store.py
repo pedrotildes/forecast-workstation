@@ -48,6 +48,14 @@ def test_parse_numeric_options():
     assert i.params[0].valor == 2 and i.params[0].opcoes == [1, 2, 3.5]
 
 
+def test_parse_default_not_in_options_warns_and_is_offered():
+    # o formulário mostrava 850 e a receita recebia 300: o valor inicial passa a ser a 1.ª opção
+    i = parse_header("# Parâmetro: nivel = 300 (850, 700, 500)\n", "x")
+    assert i.params[0].valor == 300 and i.params[0].opcoes == [300, 850, 700, 500]
+    assert len(i.avisos) == 1 and "nivel" in i.avisos[0] and "300" in i.avisos[0]
+    assert not parse_header("# Parâmetro: n = 2 (1, 2, 3.5)\n", "x").avisos
+
+
 @pytest.fixture
 def pastas(tmp_path, monkeypatch):
     d = tmp_path / "user"
