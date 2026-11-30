@@ -145,6 +145,17 @@ def test_child_dies_without_fim(env):
     assert st["erro"]["titulo"] == "A receita terminou de forma inesperada"
 
 
+@pytest.mark.parametrize("d", ["0.001", "0.03"])
+def test_child_dies_mid_write(env, d):
+    # o filho morre a meio de enviar um bloco grande: o pai não pode ficar preso na leitura
+    src = f"import os, time\nprint('x' * 20_000_000)\ntime.sleep({d})\nos._exit(1)\n"
+    st = wait(runner.start_job(recipe(env, src), ctx_json(), timeout=10), 30)
+    assert st["estado"] == "erro"
+    assert st["erro"]["titulo"] == "A receita terminou de forma inesperada"
+    assert wait(runner.start_job(recipe(env, "print(1)\n", "depois"), ctx_json()))["estado"] \
+        == "terminado"
+
+
 def test_many_figures_and_long_output(env):
     src = ("import matplotlib.pyplot as plt\n"
            "for i in range(20):\n    plt.figure()\n    plt.plot([0, i])\n"

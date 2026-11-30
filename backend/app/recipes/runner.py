@@ -1,16 +1,18 @@
 """Corre cada receita num processo filho próprio (``spawn``), uma de cada vez.
 
 O filho regista o módulo ``receita``, corre o ficheiro com ``runpy`` e grava as figuras abertas
-(PNG a 150 e 300 dpi e PDF) na pasta do trabalho. Envia ao pai, por uma fila, a fase
+(PNG a 150 e 300 dpi e PDF) na pasta do trabalho. Envia ao pai, por um tubo só de ida, a fase
 («A obter dados…», «A correr…»), o texto impresso e, no fim, o número de figuras e o erro.
-O pai lê a fila numa thread por trabalho e mata o filho no limite de tempo ou ao «Parar».
+O pai lê o tubo numa thread por trabalho e mata o filho no limite de tempo ou ao «Parar».
+
+O pai fecha a sua cópia da ponta de escrita logo depois de arrancar o filho: se o filho morrer,
+mesmo a meio de uma mensagem, a leitura acaba em ``EOFError``/``OSError`` em vez de ficar presa.
 """
 from __future__ import annotations
 
 import io
 import multiprocessing as mp
 import os
-import queue
 import re
 import secrets
 import shutil
@@ -66,15 +68,15 @@ _current: str | None = None
 
 
 # ===================================================================== filho
-class _QueueWriter(io.TextIOBase):
-    """``stdout``/``stderr`` do filho: junta o texto e envia-o à fila em blocos."""
+class _PipeWriter(io.TextIOBase):
+    """``stdout``/``stderr`` do filho: junta o texto e envia-o ao pai em blocos."""
 
     CHUNK = 64 * 1024
     EVERY = 0.3
     encoding = "utf-8"
 
-    def __init__(self, q):
-        self.q, self.buf, self.last = q, [], time.monotonic()
+    def __init__(self, conn):
+        self.conn, self.buf, self.last = conn, [], time.monotonic()
         self.size = 0
 
     def writable(self) -> bool:
@@ -93,11 +95,11 @@ class _QueueWriter(io.TextIOBase):
             text = "".join(self.buf)
             self.buf, self.size = [], 0
             for i in range(0, len(text), self.CHUNK):
-                self.q.put(("saida", text[i:i + self.CHUNK]))
+                self.conn.send(("saida", text[i:i + self.CHUNK]))
         self.last = time.monotonic()
 
 
-def _child(path: str, ctx_json: dict, outdir: str, q) -> None:
+def _child(path: str, ctx_json: dict, outdir: str, conn) -> None:
     """Corpo do processo filho (tem de ser importável: o contexto é ``spawn``)."""
     import runpy
 
@@ -115,16 +117,16 @@ def _child(path: str, ctx_json: dict, outdir: str, q) -> None:
     recipe = Path(path)
     erro, k, receita = None, 0, None
     old_out, old_err = sys.stdout, sys.stderr
-    w = _QueueWriter(q)
+    w = _PipeWriter(conn)
     try:
-        receita = install(Ctx.from_json(ctx_json), status=lambda s: q.put(("fase", s)))
+        receita = install(Ctx.from_json(ctx_json), status=lambda s: conn.send(("fase", s)))
         try:
             os.chdir(store.recipes_dir())
         except OSError:
             os.chdir(recipe.parent)
         sys.argv = [path]
         sys.stdout = sys.stderr = w
-        q.put(("fase", "A correr…"))
+        conn.send(("fase", "A correr…"))
         try:
             runpy.run_path(path, run_name="__main__")
         except SystemExit as e:
@@ -137,7 +139,7 @@ def _child(path: str, ctx_json: dict, outdir: str, q) -> None:
         sys.stdout, sys.stderr = old_out, old_err
     nums = plt.get_fignums()
     if nums:
-        q.put(("fase", "A gravar as figuras…"))
+        conn.send(("fase", "A gravar as figuras…"))
     try:
         for n, num in enumerate(nums, 1):
             fig = plt.figure(num)
@@ -148,7 +150,8 @@ def _child(path: str, ctx_json: dict, outdir: str, q) -> None:
     except Exception as e:  # noqa: BLE001
         if erro is None:
             erro = format_error(e, recipe)
-    q.put(("fim", {"figuras": k, "erro": erro}))
+    conn.send(("fim", {"figuras": k, "erro": erro}))
+    conn.close()
 
 
 # ===================================================================== pai
@@ -180,7 +183,12 @@ def _handle(job: _Job, kind: str, val) -> bool:
     return False
 
 
-def _watch(job: _Job, q) -> None:
+def _watch(job: _Job, conn) -> None:
+    """Lê o tubo até ao ``fim``, até o filho morrer, ao «Parar» ou ao limite de tempo.
+
+    Só se chama ``recv`` depois de ``poll`` dizer que há dados (ou EOF). Como o pai não tem a
+    ponta de escrita, um filho morto acaba sempre em EOF, e nunca se fica preso numa leitura.
+    """
     global _current
     proc, deadline = job.proc, job.t0 + job.timeout
     final = None
@@ -194,22 +202,14 @@ def _watch(job: _Job, q) -> None:
                 final = "tempo esgotado"
                 break
             try:
-                kind, val = q.get(timeout=min(POLL, left))
-            except queue.Empty:
-                if proc.is_alive():
-                    continue
-                # morreu: lê o que ainda estiver no tubo antes de concluir
-                done = False
-                while not done:
-                    try:
-                        kind, val = q.get(timeout=0.5)
-                    except (queue.Empty, EOFError, OSError):
-                        break
-                    done = _handle(job, kind, val)
-                final = "fim" if done else "morreu"
-                break
+                if not conn.poll(min(POLL, left)):
+                    if proc.is_alive() or conn.poll(0.5):
+                        continue
+                    final = "morreu"
+                    break
+                kind, val = conn.recv()
             except (EOFError, OSError):
-                final = "morreu"
+                final = "morreu"         # o filho morreu (talvez a meio de uma mensagem)
                 break
             if _handle(job, kind, val):
                 final = "fim"
@@ -236,8 +236,7 @@ def _watch(job: _Job, q) -> None:
                         "tempo esgotado": "Tempo esgotado"}.get(job.estado, job.estado)
             if _current == job.id:
                 _current = None
-        q.close()
-        q.join_thread()
+        conn.close()
 
 
 def _cleanup_old() -> None:
@@ -268,13 +267,19 @@ def start_job(path: Path, ctx_json: dict, timeout: float = 300) -> str:
         real = Path(path).resolve()
         job = _Job(jid, real, outdir, timeout)
         mpc = mp.get_context("spawn")
-        q = mpc.Queue()
-        job.proc = mpc.Process(target=_child, args=(str(real), ctx_json, str(outdir), q),
+        recv, send = mpc.Pipe(duplex=False)
+        job.proc = mpc.Process(target=_child, args=(str(real), ctx_json, str(outdir), send),
                                name=f"receita-{jid}", daemon=True)
-        job.proc.start()
+        try:
+            job.proc.start()
+        except BaseException:
+            recv.close()
+            raise
+        finally:
+            send.close()            # só o filho escreve: a morte dele dá EOF ao pai
         _jobs[jid] = job
         _current = jid
-        job.thread = threading.Thread(target=_watch, args=(job, q), name=f"receita-{jid}",
+        job.thread = threading.Thread(target=_watch, args=(job, recv), name=f"receita-{jid}",
                                       daemon=True)
         job.thread.start()
     return jid
@@ -298,7 +303,10 @@ def stop_job(job: str) -> bool:
     if j.proc is not None and j.proc.is_alive():
         j.proc.terminate()
     if j.thread is not None:
-        j.thread.join(5)
+        j.thread.join(KILL_AFTER)
+        if j.thread.is_alive() and j.proc is not None:
+            j.proc.kill()
+        j.thread.join(2)
     return True
 
 
