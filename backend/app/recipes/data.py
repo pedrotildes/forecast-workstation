@@ -1,4 +1,5 @@
-"""Dados em grelha para as receitas: contexto do pedido, leitor só-arquivo e ``campos``/``corte``.
+"""Dados para as receitas: contexto do pedido, leitor só-arquivo, ``campos``/``corte`` (xarray)
+e ``sondagem``/``serie`` (pandas).
 
 Na fonte «previsao» os campos vêm do modelo como em qualquer separador (arquivo, cache,
 servidores). Na fonte «caso» só se lê o arquivo do evento, através de :class:`ArchiveOnly`,
@@ -9,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 import importlib
+import math
 import os
 from dataclasses import asdict, dataclass, field
 
@@ -262,6 +264,10 @@ class ArchiveOnly:
         return archive.archived_steps(self.id, run)
 
     async def fetch(self, run, step, keys, domain) -> dict:
+        # o quadrado de ponto (Domain.tile, 4° + 1° de margem) pode sair da caixa arquivada
+        # perto da borda da região: recorta-se à região do evento, que o arquivo cobre
+        domain = _clip(domain, self.region_extent)
+
         def load():
             return {k: f for k in dict.fromkeys(keys)
                     if (f := archive.load_field(self.id, run, step, k, domain)) is not None}
@@ -299,13 +305,17 @@ def domain_for(ctx: Ctx, kind: str) -> Domain:
         (la0, lo0), (la1, lo1) = linha_pontos(ctx)
         d = line_domain(la0, lo0, la1, lo1)
     elif kind == "ponto":
-        if not ctx.ponto:
-            raise ReceitaErro("Esta receita usa um ponto: escolha-o no formulário.")
-        la, lo = ctx.ponto["lat"], ctx.ponto["lon"]
+        la, lo = ponto_latlon(ctx)
         d = Domain(lo - 5, lo + 5, la - 5, la + 5)
     else:
         raise ReceitaErro(f"Tipo de dados desconhecido: «{kind}» (use região, ponto ou linha)")
     return _clip(_clip(d, ev_box), cov)
+
+
+def ponto_latlon(ctx: Ctx) -> tuple[float, float]:
+    if not ctx.ponto:
+        raise ReceitaErro("Esta receita usa um ponto: escolha-o no formulário.")
+    return ctx.ponto["lat"], ctx.ponto["lon"]
 
 
 def linha_pontos(ctx: Ctx) -> tuple[tuple[float, float], tuple[float, float]]:
@@ -503,3 +513,166 @@ def corte(ctx: Ctx, variaveis: list[str], pontos: int = 100):
     a, b = linha_pontos(ctx)
     ds = campos(ctx, variaveis, None, kind="linha")
     return cross_section(ds, a, b, steps=pontos)
+
+
+# ===================================================================== sondagem
+SOND_UNITS = {"pressure": "hPa", "height": "m", "temperature": "degC", "dewpoint": "degC",
+              "direction": "degrees", "speed": "knot", "u_wind": "knot", "v_wind": "knot"}
+
+
+def _com_unidades(df, un: dict):
+    """``df.units`` para ``metpy.units.pandas_dataframe_to_unit_arrays``. Atribui-se com
+    ``object.__setattr__`` porque ``df.units = {…}`` faz o pandas avisar (UserWarning)."""
+    object.__setattr__(df, "units", dict(un))
+    return df
+
+
+def _sondagem_df(prof: dict, origem: str):
+    """Perfil ``{p, z, t, td, u, v}`` (hPa, m, °C, °C, kt, kt) → DataFrame de baixo para cima."""
+    import metpy.calc as mpcalc
+    import pandas as pd
+    from metpy.units import units
+
+    a = {k: np.asarray(prof[k], np.float64) for k in ("p", "z", "t", "td", "u", "v")}
+    ok = np.isfinite(a["p"])
+    a = {k: v[ok] for k, v in a.items()}
+    order = np.argsort(-a["p"], kind="stable")
+    a = {k: v[order] for k, v in a.items()}
+    keep = np.concatenate([[True], np.diff(a["p"]) < 0]) if len(a["p"]) else np.zeros(0, bool)
+    a = {k: v[keep] for k, v in a.items()}
+    u, v = units.Quantity(a["u"], "knot"), units.Quantity(a["v"], "knot")
+    df = pd.DataFrame({
+        "pressure": a["p"], "height": a["z"], "temperature": a["t"], "dewpoint": a["td"],
+        "direction": mpcalc.wind_direction(u, v).m_as("degree"),
+        "speed": mpcalc.wind_speed(u, v).m_as("knot"), "u_wind": a["u"], "v_wind": a["v"],
+    }, columns=list(SOND_UNITS))
+    df.attrs["origem"] = origem
+    return _com_unidades(df, SOND_UNITS)
+
+
+def _nome_estacao(sid: str) -> str:
+    from .. import obs
+    s = obs.STATION.get(sid)
+    return s[2] if s else sid
+
+
+def sondagem(ctx: Ctx, observada: bool = False):
+    """Sondagem no ponto: do modelo (``get_profile``; num caso, os níveis arquivados) ou, com
+    ``observada=True``, a radiossonda mais próxima (até 150 km) no instante de validade."""
+    lat, lon = ponto_latlon(ctx)
+    if observada:
+        from .. import obs
+        sid, dist = obs.nearest_station(lat, lon)
+        if sid is None:
+            perto, d = obs.nearest_station(lat, lon, max_km=math.inf)
+            raise ReceitaErro(f"Não há radiossonda a menos de 150 km de {_nome_ponto(ctx.ponto)}: "
+                              f"a mais próxima é {_nome_estacao(perto)}, a {d:.0f} km.")
+        nome = _nome_estacao(sid)
+        try:
+            prof = asyncio.run(obs.get_obs(sid, ctx.valido))
+        except (OSError, httpx.HTTPError) as e:
+            raise ReceitaErro(f"Não foi possível obter a sondagem de {nome}: {e}") from None
+        if prof is None:
+            dica = (" As radiossondas são lançadas às 00 e às 12 UTC."
+                    if ctx.valido.hour % 12 or ctx.valido.minute else "")
+            raise ReceitaErro(f"Não há sondagem observada de {nome} (a {dist:.0f} km) às "
+                              f"{ctx.valido:%d/%m/%Y %H} UTC.{dica}")
+        return _sondagem_df(obs.obs_as_sounding(prof)["profile"], f"Radiossonda {nome}")
+
+    from ..sounding.profile import get_profile
+    m = source_model(ctx)
+    if not m.levels:
+        raise ReceitaErro("O arquivo do evento não guarda níveis de pressão neste instante: "
+                          "não há sondagem do modelo." if ctx.fonte == "caso"
+                          else f"{m.name} não tem níveis de pressão.")
+    try:
+        s = asyncio.run(get_profile(m, ctx.run, ctx.passo, lat, lon))
+    except FieldUnavailable as e:
+        raise ReceitaErro(str(e)) from None
+    except (OSError, httpx.HTTPError) as e:
+        raise ReceitaErro(f"Não foi possível obter os dados de {m.name}: {e}") from None
+    return _sondagem_df(s["profile"], m.name)
+
+
+# ===================================================================== série
+def _col(k) -> str:
+    """Nome da coluna como em ``series.point_series``: ``t2m``, ``t850``, ``gh500``."""
+    return k[0] if not k[1] else f"{k[0]}{k[1]}"
+
+
+def serie(ctx: Ctx, variaveis: list[str] | None = None, horas: int = 120):
+    """Série temporal no ponto (``DataFrame`` indexado por ``valido``, UTC sem fuso).
+
+    Previsão: os passos ``series_steps`` da run, desde o passo 0, até ``horas``. Caso: a cadeia
+    de análises arquivadas (``cases.analysis_times``), cada instante lido só do arquivo; o que
+    falta fica NaN e ``horas`` é ignorado. As colunas são as mesmas nas duas fontes."""
+    import pandas as pd
+
+    from ..series import SURFACE, UPPER_COMMON, series_steps
+
+    lat, lon = ponto_latlon(ctx)
+    base = _base_model(ctx.modelo)
+    caso = ctx.fonte == "caso"
+    keys = [(n, 0) for n in SURFACE if n != "orog" and base.has(n)]
+    keys += [k for k in UPPER_COMMON if base.has(*k)]
+    cols = [_col(k) for k in keys]
+    if variaveis is not None:
+        if isinstance(variaveis, str):
+            variaveis = [variaveis]
+        variaveis = list(dict.fromkeys(variaveis))
+        if not variaveis:
+            raise ReceitaErro("Indique pelo menos uma variável, por exemplo serie([\"t2m\"]).")
+        for n in variaveis:
+            if n not in cols:
+                raise ReceitaErro(f"A série de {base.name} não tem «{n}». "
+                                  f"Colunas possíveis: {', '.join(cols)}.")
+        keys = [keys[cols.index(n)] for n in variaveis]
+        cols = list(variaveis)
+    dom = Domain.tile(lat, lon)
+
+    async def go():
+        if caso:
+            from ..cases import analysis_times
+            ext = source_model(ctx).region_extent
+            jobs = []
+            for t in analysis_times(base, ctx.evento):
+                run, step = casetime.run_step_at(ctx.modelo, t)
+                jobs.append((t, ArchiveOnly(base, ext, run=run, step=step), run, step))
+        else:
+            steps = series_steps(base, await base.list_steps(ctx.run), horas)
+            jobs = [(ctx.run + dt.timedelta(hours=s), base, ctx.run, s) for s in steps]
+        sem = asyncio.Semaphore(4)
+
+        async def one(m, run, step):
+            ks = [k for k in keys if m.has(*k)] if caso else keys
+            if not ks:
+                return {}
+            async with sem:
+                try:
+                    return await m.fetch(run, step, ks, dom)
+                except FieldUnavailable:
+                    return {}
+
+        return jobs, await asyncio.gather(*(one(m, r, s) for _, m, r, s in jobs))
+
+    try:
+        jobs, got = asyncio.run(go())
+    except FieldUnavailable as e:
+        raise ReceitaErro(str(e)) from None
+    except (OSError, httpx.HTTPError) as e:
+        raise ReceitaErro(f"Não foi possível obter os dados de {base.name}: {e}") from None
+    if not jobs:
+        raise ReceitaErro("O evento não tem instantes de análise." if caso else
+                          f"{base.name}: sem passos disponíveis para a run {ctx.run:%Y%m%d%H}.")
+
+    raw: dict = {}
+    vals = {c: np.full(len(jobs), np.nan) for c in cols}
+    for i, f in enumerate(got):
+        for k, c in zip(keys, cols):
+            if k in f:
+                vals[c][i] = f[k].at(lat, lon)
+                raw.setdefault(k, f[k].units)
+    idx = pd.DatetimeIndex([t for t, *_ in jobs], name="valido")
+    df = pd.DataFrame(vals, index=idx, columns=cols)
+    df.attrs["origem"] = base.name
+    return _com_unidades(df, {c: _units_for(k[0], raw.get(k, "")) for k, c in zip(keys, cols)})

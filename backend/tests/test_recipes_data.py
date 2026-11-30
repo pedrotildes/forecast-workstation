@@ -1,6 +1,7 @@
 import datetime as dt
 
 import numpy as np
+import pandas as pd
 import pytest
 from metpy.units import units
 
@@ -170,3 +171,129 @@ def test_ctx_json_roundtrip():
     assert data.Ctx.from_json(c.to_json()) == c
     import json
     json.dumps(c.to_json())
+
+
+# ===================================================================== sondagem e série
+def point_ctx(**kw):
+    return ctx(ponto={"lat": 38.7, "lon": -9.1, "nome": "Lisboa"}, p={"_dados": "ponto"}, **kw)
+
+
+def atl_ctx():
+    return ctx(ponto={"lat": 40.0, "lon": -40.0, "nome": "Atlântico"}, p={"_dados": "ponto"})
+
+
+def case_point_ctx(lat=38.7, lon=-9.1):
+    return case_ctx(ponto={"lat": lat, "lon": lon, "nome": "P"}, p={"_dados": "ponto"})
+
+
+SOND_COLS = ["pressure", "height", "temperature", "dewpoint", "direction", "speed",
+             "u_wind", "v_wind"]
+
+
+def test_sondagem_columns_units(fake_env):
+    df = data.sondagem(point_ctx())
+    assert list(df.columns) == SOND_COLS
+    assert (np.diff(df["pressure"]) < 0).all()
+    from metpy.units import pandas_dataframe_to_unit_arrays
+    arr = pandas_dataframe_to_unit_arrays(df)
+    assert arr["temperature"].units == units.degC
+    assert arr["speed"].units == units.knot and arr["pressure"].units == units.hPa
+    assert df.attrs["origem"] == "Teste gfs" and df["pressure"].notna().all()
+    # direção/velocidade coerentes com u/v (no topo, vento de noroeste no fake: u > 0, v < 0)
+    i = len(df) - 1
+    assert np.isclose(df["speed"].iloc[i], np.hypot(df["u_wind"].iloc[i], df["v_wind"].iloc[i]))
+    assert 270 < df["direction"].iloc[i] < 360
+
+
+def test_sondagem_observada_no_station(fake_env, monkeypatch):     # ponto no meio do Atlântico
+    from app import obs
+
+    async def no_net(*a, **k):
+        raise AssertionError("não deve ir à rede")
+    monkeypatch.setattr(obs, "get_obs", no_net)
+    with pytest.raises(data.ReceitaErro, match="km"):
+        data.sondagem(atl_ctx(), observada=True)
+
+
+def _obs_prof():
+    return {"station": "08536", "name": "Lisboa (Gago Coutinho)", "lat": 38.77, "lon": -9.13,
+            "time": "2026-11-30T12:00:00", "source": "teste",
+            "p": [1013.0, 1000.0, 925.0, 850.0, 700.0, 500.0],
+            "z": [100.0, 210.0, 870.0, 1550.0, 3100.0, 5800.0],
+            "t": [16.0, 15.0, 11.0, 7.0, -2.0, -18.0],
+            "td": [12.0, 11.0, 6.0, 0.0, -12.0, -30.0],
+            "u": [0.0, 5.0, 10.0, 15.0, 20.0, 30.0], "v": [-5.0, 0.0, 5.0, 5.0, 0.0, -10.0]}
+
+
+def test_sondagem_observada_station(fake_env, monkeypatch):
+    from app import obs
+    calls = []
+
+    async def fake_get_obs(sid, when, *a, **k):
+        calls.append((sid, when))
+        return _obs_prof()
+    monkeypatch.setattr(obs, "get_obs", fake_get_obs)
+    df = data.sondagem(point_ctx(), observada=True)
+    assert calls == [("08536", dt.datetime(2026, 11, 30, 12))]
+    assert list(df.columns) == SOND_COLS and len(df) == 6
+    assert df.attrs["origem"] == "Radiossonda Lisboa (Gago Coutinho)"
+    assert df["direction"].iloc[0] == pytest.approx(360.0) and df["speed"].iloc[0] == pytest.approx(5.0)
+    assert df["direction"].iloc[1] == pytest.approx(270.0)
+
+
+def test_sondagem_observada_missing(fake_env, monkeypatch):
+    from app import obs
+
+    async def none(*a, **k):
+        return None
+    monkeypatch.setattr(obs, "get_obs", none)
+    with pytest.raises(data.ReceitaErro, match=r"Lisboa.*km"):
+        data.sondagem(point_ctx(), observada=True)
+
+
+def test_sondagem_case_archive_only(tmp_archive, fake_env):
+    df = data.sondagem(case_point_ctx())
+    assert list(df["pressure"].iloc[1:]) == [850.0, 500.0]
+    assert np.isfinite(df["temperature"]).all()
+    assert recipe_fakes.make_model("ecmwf").fetch_calls == 0
+
+
+def test_sondagem_case_point_near_region_edge(tmp_archive, fake_env):
+    # iberia (-13…5°E, 35…45°N): o quadrado Domain.tile (43…49°N, 3…9°E) sai do arquivo
+    df = data.sondagem(case_point_ctx(lat=44.5, lon=4.5))
+    assert len(df) == 3 and np.isfinite(df["temperature"]).all()
+    assert recipe_fakes.make_model("ecmwf").fetch_calls == 0
+
+
+def test_sondagem_needs_point(fake_env):
+    with pytest.raises(data.ReceitaErro, match="ponto"):
+        data.sondagem(ctx())
+
+
+def test_serie_same_columns_both_sources(tmp_archive, fake_env):
+    a, b = data.serie(point_ctx(), horas=24), data.serie(case_point_ctx())
+    assert list(a.columns) == list(b.columns)
+    assert "d2m" in a.columns and a.units["t2m"] == "K"
+    assert isinstance(a.index, pd.DatetimeIndex)
+    assert a["t2m"].iloc[-1] > a["t2m"].iloc[0]          # o fake varia com o passo
+    assert a.index.tz is None and a.index.name == "valido"
+    assert a.index[0] == pd.Timestamp("2026-11-30T00:00") and len(a) == 9   # passos 0…24 de 3 h
+    assert list(a.columns) == ["t2m", "d2m", "u10", "v10", "msl", "sp", "t850", "gh500"]
+    assert a.units["t850"] == "K" and a.units["gh500"] == "gpm" and a.units["msl"] == "Pa"
+    assert b.units == a.units
+
+
+def test_serie_case_missing_is_nan_not_download(tmp_archive, fake_env):
+    FAKE = recipe_fakes.make_model("ecmwf")
+    b = data.serie(case_point_ctx())          # arquivo sem d2m nos passos horários
+    assert b["d2m"].isna().any() and FAKE.fetch_calls == 0
+    assert b.index[0] == pd.Timestamp("2026-01-28T00:00") and len(b) == 9
+    assert b.loc["2026-01-28 12:00", "msl"] > 90000 and np.isfinite(b.loc["2026-01-28 12:00", "t850"])
+    assert b["msl"].isna().sum() == 8
+
+
+def test_serie_variaveis(fake_env):
+    df = data.serie(point_ctx(), ["t2m", "t850"], horas=6)
+    assert list(df.columns) == ["t2m", "t850"] and set(df.units) == {"t2m", "t850"}
+    with pytest.raises(data.ReceitaErro, match="xyz"):
+        data.serie(point_ctx(), ["xyz"])
