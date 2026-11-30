@@ -156,3 +156,40 @@ def test_q_missing_in_delivery_falls_back_to_r():
     for vid, lv in (("ivt", 0), ("mfc", 850)):
         a, *_ = run(vid, lv, drop=("q",))
         assert np.isfinite(a).mean() >= 0.9, vid
+
+
+# --- review fix: IVT and PV must run on what the event archive keeps for forecast steps
+GFS_PL = [1000, 975, 950, 925, 900, 850, 800, 750, 700, 650, 600, 550, 500,
+          450, 400, 350, 300, 250, 200, 150, 100, 70, 50]
+IFS_PL = [1000, 925, 850, 700, 600, 500, 400, 300, 250, 200, 150, 100, 50]
+ICON_PL = [1000, 950, 925, 900, 875, 850, 825, 800, 775, 700, 600, 500, 400, 300, 250, 200, 150, 100]
+
+
+def _archived(model):
+    from app import archive
+    return set(archive._keys(model, False))
+
+
+def _needed(vid, model, level=0):
+    ctx = Ctx(model, dt.datetime(2026, 11, 11), 0, [0], level=level)
+    return {key for key, _ in VAR_BY_ID[vid].needs(ctx)}
+
+
+def test_ivt_needs_only_archived_fields():
+    for levels, hum in ((GFS_PL, ("r", "q")), (IFS_PL, ("r", "q")), (ICON_PL, ("r", "q")),
+                        (IFS_PL, ("q",))):
+        m = fake_model(levels=levels, hum=hum)
+        assert _needed("ivt", m) <= _archived(m), (levels[:3], hum)
+
+
+def test_pv300_needs_only_archived_fields_on_gfs():
+    m = fake_model(levels=GFS_PL)
+    assert _needed("pv", m, 300) <= _archived(m)
+
+
+def test_ivt_on_archived_levels_only():
+    m = fake_model(levels=GFS_PL)
+    from app import archive
+    kept = {lv for (_, lv) in archive._keys(m, False) if lv}
+    a, *_ = run("ivt", 0, fake_model(levels=[p for p in GFS_PL if p in kept]))
+    assert np.isfinite(a).mean() >= 0.9

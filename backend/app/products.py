@@ -279,8 +279,18 @@ VARS: list[Var] = [
 
 
 # ----------------------------------------------------------------- dynamics (MetPy)
+# pressure levels the event archive keeps in forecast steps (archive.KEY_LEVELS): the products
+# that need several levels (IVT, PV) use these so that they also run on archived forecasts
+ARCHIVE_LEVELS = (1000, 925, 850, 700, 600, 500, 400, 300, 250)
+
+
 def _neighbours(model, level: int) -> tuple[int, int] | None:
-    """Nearest model levels below (higher pressure) and above (lower pressure) ``level``."""
+    """Levels below (higher pressure) and above (lower pressure) ``level``: the archived levels
+    when ``level`` is one of them and has archived neighbours, otherwise the model's."""
+    kept = sorted(p for p in ARCHIVE_LEVELS if p in model.levels)
+    if level in kept and 0 < kept.index(level) < len(kept) - 1:
+        i = kept.index(level)
+        return kept[i + 1], kept[i - 1]
     lv = sorted(model.levels)
     if level not in lv:
         return None
@@ -291,10 +301,11 @@ def _neighbours(model, level: int) -> tuple[int, int] | None:
 
 
 def _needs_q(ctx: Ctx, lv: int) -> list[Need]:
-    """q, and also t and r where the model has r: some files list q but do not carry it
-    (ICON-EU pressure levels), and then q comes from r."""
-    names = (["q"] if ctx.model.has("q", lv) else []) + (["t", "r"] if ctx.model.has("r", lv) else [])
-    return _k(ctx, *names, level=lv)
+    """t and r where the model has r (q then comes from r), else q. r is what the event archive
+    keeps, and some files list q without carrying it (ICON-EU pressure levels)."""
+    if ctx.model.has("r", lv):
+        return _k(ctx, "t", "r", level=lv)
+    return _k(ctx, "q", level=lv)
 
 
 def _q_level(d: Data, lv: int):
@@ -304,7 +315,7 @@ def _q_level(d: Data, lv: int):
 
 
 def _ivt_levels(model) -> list[int]:
-    lv = sorted((p for p in model.levels if 300 <= p <= 1000), reverse=True)
+    lv = [p for p in ARCHIVE_LEVELS if 300 <= p <= 1000 and p in model.levels]
     if 300 not in lv or len(lv) < 4:
         raise FieldUnavailable(f"IVT indisponível no {model.name}: faltam níveis entre 1000 e 300 hPa")
     return lv
@@ -390,7 +401,9 @@ def _ivt_needs(ctx: Ctx) -> list[Need]:
 
 
 def ivt_components(d: Data):
-    """(IVT_u, IVT_v) in kg m⁻¹ s⁻¹ over the model levels from 1000 to 300 hPa."""
+    """(IVT_u, IVT_v) in kg m⁻¹ s⁻¹ from 1000 to 300 hPa over the archived levels (1000, 925,
+    850, 700, 600, 500, 400, 300): the same integral live and on archived forecasts (vs. all
+    GFS levels: median difference ~2 % where IVT > 250)."""
     lv = _ivt_levels(d.ctx.model)
     q3 = np.stack([_q_level(d, p) for p in lv])
     u3 = np.stack([d("u", p) for p in lv])

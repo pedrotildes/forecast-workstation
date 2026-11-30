@@ -61,8 +61,8 @@ VERSÃO 1.8.0 (30/11/2026)
   • Cortes verticais novos: frontogénese com a circulação no plano do
     corte (setas com o vento ao longo do corte e o movimento vertical)
     e momento absoluto M com θe (instabilidade inclinada).
-  • O arquivo de eventos passa a guardar também 1000, 925, 400 e
-    300 hPa nas previsões. Nos eventos arquivados antes desta versão,
+  • O arquivo de eventos passa a guardar também 1000, 925, 600, 400
+    e 300 hPa nas previsões. Nos eventos arquivados antes desta versão,
     o vento ageostrófico e a vorticidade potencial a 300 hPa e o IVT
     só existem nas análises e no ERA5.
   Se já tinhas uma versão anterior, substitui-a por esta (os dados e os

@@ -104,7 +104,7 @@ correções esféricas da grelha lat/lon e uma suavização de ~100 km antes das
 | 850 hPa: θw | temperatura potencial do bolbo húmido | vento |
 | 300 hPa: vento ageostrófico | velocidade do vento | vento ageostrófico (setas), geopotencial |
 | 300 hPa: vorticidade potencial | PV isobárica (2 PVU destacada) | geopotencial |
-| IVT | transporte de vapor integrado 1000–300 hPa (250 kg m⁻¹ s⁻¹ destacado) | setas do IVT, pressão MSL |
+| IVT | transporte de vapor integrado 1000–300 hPa nos 8 níveis do arquivo (250 kg m⁻¹ s⁻¹ destacado) | setas do IVT, pressão MSL |
 | Temperatura aparente | índice de calor / arrefecimento pelo vento | pressão MSL |
 
 As mesmas variáveis (e ainda vorticidade absoluta, convergência do fluxo de humidade e θ) estão no
@@ -171,7 +171,7 @@ campos necessários para todos os produtos:
 - **sequência de análises**: todas as runs 00/06/12/18Z iniciadas durante o evento (passo +0 h
   com todos os níveis de pressão, para sondagens; +3 h com os campos principais);
 - **previsões**: as runs 00Z/12Z desde N dias antes, de 6 em 6 h dentro da janela
-  (superfície + 1000/925/850/700/500/400/300/250 hPa; até à versão 1.7 só 850/700/500/250).
+  (superfície + 1000/925/850/700/600/500/400/300/250 hPa; até à versão 1.7 só 850/700/500/250).
 - **cadeia de curto prazo**: primeiras 6 h de cada run (pressão, vento, rajada, precipitação,
   T2m), horária no GFS e no ICON-EU;
 - **radar** (RainViewer) de 10 em 10 min enquanto o evento decorre (mosaicos 512 px, z3–z6).
