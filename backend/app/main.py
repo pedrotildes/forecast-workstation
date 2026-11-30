@@ -21,6 +21,7 @@ from .config import FRONTEND_DIR, IMG_CACHE, VERSION
 from .maps.compose import PRESETS, build_job, fmt_time, preset_layers
 from .models import MODELS, FieldUnavailable, get_model
 from .products import VARS, VECTORS
+from .recipes.routes import router as recipes_router
 from .regions import REGIONS
 from .models.base import cleanup_cache
 from .series import PROGRESS, has_profile, point_series, resolve_run
@@ -30,6 +31,7 @@ from .workers import (compare_sounding_worker, render_map_worker, render_meteogr
                       render_xsection_multi_worker)
 
 app = FastAPI(title="Forecast Workstation", version=VERSION)
+app.include_router(recipes_router)
 POOL: ProcessPoolExecutor | None = None
 RENDER_VERSION = "24"
 
