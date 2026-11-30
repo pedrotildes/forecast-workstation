@@ -315,3 +315,26 @@ def test_output_many_small_pieces_keeps_the_tail(tmp_path):
     out = job.saida
     assert len(out) == runner.MAX_OUT and out.startswith(runner.CUT)
     assert out == runner.CUT + full[len(full) - (runner.MAX_OUT - len(runner.CUT)):]
+
+
+def test_mpl_config_dir(monkeypatch, tmp_path):
+    from app import config
+    monkeypatch.delenv("FORECAST_MPLCONFIG", raising=False)
+    monkeypatch.setattr(config, "FROZEN", False)
+    assert config.mpl_config_dir() is None               # dev: o ~/.matplotlib de sempre
+    monkeypatch.setattr(config, "FROZEN", True)
+    assert config.mpl_config_dir() == config._user_data_dir() / "matplotlib"
+    monkeypatch.setenv("FORECAST_MPLCONFIG", str(tmp_path / "mpl"))
+    assert config.mpl_config_dir() == tmp_path / "mpl"
+
+
+def test_child_uses_persistent_mpl_config_dir(env, tmp_path, monkeypatch):
+    # na aplicação empacotada, o runtime hook do PyInstaller aponta MPLCONFIGDIR para uma pasta
+    # temporária nova em cada processo; aqui simula-se com a variável herdada pelo filho
+    monkeypatch.setenv("MPLCONFIGDIR", str(tmp_path / "temporaria"))
+    monkeypatch.setenv("FORECAST_MPLCONFIG", str(tmp_path / "mpl"))
+    src = "import matplotlib\nprint('cfg', matplotlib.get_configdir())\nmatplotlib.pyplot.plot([0])\n"
+    st = wait(runner.start_job(recipe(env, src), ctx_json()))
+    assert st["estado"] == "terminado", st
+    assert f"cfg {tmp_path / 'mpl'}" in st["saida"]
+    assert list((tmp_path / "mpl").glob("fontlist-*.json"))    # a cache de fontes fica lá

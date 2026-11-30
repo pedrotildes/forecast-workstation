@@ -45,9 +45,11 @@ IMPORTANTE: a aplicação PRECISA de ligação à Internet para funcionar
 PRÓXIMA VERSÃO
   • Novo separador «Receitas»: corre scripts MetPy (os exemplos da
     galeria e os teus) dentro da aplicação, com os dados que ela já
-    tem — a previsão atual de um modelo ou um evento arquivado. A
-    receita nunca vai buscar dados a servidores externos a meio de uma
-    aula.
+    tem — a previsão atual de um modelo ou um evento arquivado. Os
+    dados que a receita recebe vêm da aplicação: na fonte Caso, os dos
+    modelos vêm só do arquivo do evento (uma radiossonda que lá não
+    esteja vem do Wyoming ou do IGRA); na fonte Previsão, vêm como nos
+    Mapas.
   • Uma receita é um ficheiro .py normal, na pasta «Receitas Forecast»
     dentro de Documentos, que começa por um cabeçalho com o nome, a
     descrição, o local (região, ponto ou linha A→B) e os parâmetros.

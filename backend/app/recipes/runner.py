@@ -135,6 +135,17 @@ def _no_show(*args, **kwargs) -> None:
 
 def _child(path: str, ctx_json: dict, outdir: str, conn) -> None:
     """Corpo do processo filho (tem de ser importável: o contexto é ``spawn``)."""
+    # Antes de qualquer import do matplotlib (que lê MPLCONFIGDIR uma vez): na aplicação
+    # empacotada, o runtime hook do PyInstaller já correu no arranque deste processo e pôs
+    # aqui uma pasta temporária; trocá-la pela persistente evita refazer a cache de fontes.
+    from ..config import mpl_config_dir
+    mpl_dir = mpl_config_dir()
+    if mpl_dir is not None:
+        try:
+            mpl_dir.mkdir(parents=True, exist_ok=True)
+            os.environ["MPLCONFIGDIR"] = str(mpl_dir)
+        except OSError:
+            pass                        # fica a pasta temporária: mais lento, mas funciona
     import runpy
     import warnings
 

@@ -44,6 +44,7 @@ jobs:
       # A green build is not enough: start the frozen app headless and require
       # /api/health to answer (catches missing modules / native libraries).
       - name: Smoke test (start bundle, render a map, a sounding and a cross-section, run the recipes)
+        timeout-minutes: 60   # the recipes poll with their own deadline; this is the backstop
         run: |
           if [ "$RUNNER_OS" = "macOS" ]; then
             EXE="backend/dist/Forecast Workstation.app/Contents/MacOS/ForecastWorkstation"
@@ -108,7 +109,10 @@ jobs:
               job = call("/api/recipes/run", {
                   "id": rid, "fonte": "previsao", "modelo": "ecmwf", "run": RUN, "passo": 24,
                   "ponto": LISBOA, "linha": {"a": LISBOA, "b": MADRID}, "regiao": "iberia"})["job"]
+              deadline = time.monotonic() + 360   # the app stops a recipe after 300 s
               while (st := call(f"/api/recipes/job/{job}"))["estado"] == "a correr":
+                  if time.monotonic() > deadline:
+                      sys.exit(f"{rid}: still «a correr» after 6 min ({st['fase']})")
                   time.sleep(2)
               print(f"{rid}: {st['estado']}, {st['figuras']} figura(s), {st['segundos']} s")
               if st["estado"] != "terminado" or st["figuras"] < 1:
