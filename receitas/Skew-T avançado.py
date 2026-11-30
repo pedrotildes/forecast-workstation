@@ -55,6 +55,9 @@ elif tipo == "ML":
     nome_parcela = "parcela da camada de mistura de 100 hPa (ML)"
     p0, T0, Td0 = mpcalc.mixed_parcel(p, T, Td, depth=100 * units.hPa)
     i0 = 0
+    # Nota: mixed_layer_cape_cin calcula CAPE/CIN com o ambiente da camada de mistura também
+    # misturado; o sombreado e o LFC/EL abaixo usam o ambiente original. Os números da caixa e
+    # as áreas sombreadas podem por isso diferir um pouco na parcela ML.
     cape, cin = mpcalc.mixed_layer_cape_cin(p, T, Td, depth=100 * units.hPa)
 else:
     nome_parcela = "parcela mais instável dos 300 hPa inferiores (MU)"

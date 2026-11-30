@@ -58,8 +58,8 @@ cf = ax.contourf(dist, pres, corte["r"], levels=np.arange(0, 101, 10), cmap="BrB
 cb = fig.colorbar(cf, cax=fig.add_axes([0.12, 0.115, 0.5, 0.025]), orientation="horizontal")
 cb.set_label("Humidade relativa (%)")
 
-# Vento normal ao corte (kt), a cada 10 kt: + entra na figura (vem da esquerda de A→B,
-# vista de quem olha para a figura), − sai da figura
+# Vento normal ao corte (kt), a cada 10 kt: + sopra para a esquerda de A→B (vem da direita)
+# e entra na figura; − sopra para a direita e sai da figura (Lisboa→Madrid: + é vento de sul)
 vn = corte["vn"].values
 lim = max(10, 10 * np.ceil(np.nanmax(np.abs(vn)) / 10))
 for sinal, cor, estilo in ((1, "red", "solid"), (-1, "blue", "dashed")):

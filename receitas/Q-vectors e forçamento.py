@@ -29,9 +29,11 @@ gh = ds["gh"].sel(isobaric=nivel)
 t = ds["t"].sel(isobaric=nivel)
 
 # ---------------------------------------------------------------- 2. Suavizar
-# Os vetores Q usam derivadas segundas (gradientes do vento × gradiente de T): numa grelha de
-# 0,25° ou mais fina isso amplifica o ruído das pequenas escalas. Filtra-se a altura e a
-# temperatura com um gaussiano de σ ≈ 100 km, para ficar só a escala sinóptica.
+# Q é um produto de derivadas primeiras (∂Vg/∂x·∇T, ∂Vg/∂y·∇T), mas o vento geostrófico já é
+# uma derivada da altura e o forçamento −2∇·Q deriva outra vez: no fim há derivadas segundas
+# e terceiras de z e segundas de T. Numa grelha de 0,25° ou mais fina isso amplifica o ruído
+# das pequenas escalas; filtra-se a altura e a temperatura com um gaussiano de σ ≈ 100 km,
+# para ficar só a escala sinóptica.
 # Perto das margens da região o filtro e as derivadas são menos fiáveis.
 
 
@@ -79,6 +81,8 @@ ax.add_feature(cfeature.BORDERS.with_scale("50m"), linewidth=0.5, linestyle=":",
 # Forçamento sombreado, com escala simétrica em torno de zero
 # (intervalo redondo, 1, 2 ou 5 × 10ⁿ, para ~10 cores de cada lado)
 lim = float(np.nanpercentile(np.abs(forc), 99))
+if not np.isfinite(lim) or lim <= 0:      # campo plano (ou vazio): escala mínima arbitrária
+    lim = 1.0
 ordem = 10 ** np.floor(np.log10(lim / 10))
 dq = ordem * min((1, 2, 5, 10), key=lambda k: abs(k * ordem - lim / 10))
 niv = np.arange(-10, 11) * dq

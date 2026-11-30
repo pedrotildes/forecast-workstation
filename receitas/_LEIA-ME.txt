@@ -72,7 +72,7 @@ escritas não impedem a receita de aparecer: o formulário mostra um aviso.
         variaveis   lista de nomes curtos (ver secção 3), ex.: ["gh", "t", "u", "v"]
         niveis      lista em hPa, ex.: [850, 500]; None = todos os níveis disponíveis
       Coordenadas:
-        isobaric    hPa, do mais alto (1000) para o mais baixo (só se houver variáveis em
+        isobaric    hPa, da maior pressão (1000 hPa) para a menor (só se houver variáveis em
                     altitude)
         latitude, longitude   graus, crescentes
         time        instante de validade (escalar)
@@ -186,8 +186,8 @@ escritas não impedem a receita de aparecer: o formulário mostra um aviso.
   - Nos passos diferentes de 0, só os níveis principais (1000–250 hPa) estão guardados;
     nos passos horários 1–6, só msl, tp, gust, u10, v10 e t2m.
   - O que não estiver arquivado dá um erro que diz o que existe, por exemplo:
-    «O arquivo do evento guarda neste instante: 1000, 925, 850, 700, 500, 300, 250 hPa;
-     pediu 150 hPa (t).»
+    «O arquivo do evento guarda neste instante: 1000, 925, 850, 700, 600, 500, 400, 300,
+     250 hPa; pediu 150 hPa (t).»
   Para uma aula sem rede com a fonte «Previsão», corra a receita uma vez antes, para
   encher a cache.
 
