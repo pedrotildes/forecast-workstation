@@ -42,7 +42,7 @@ originais (GRIB2):
 IMPORTANTE: a aplicação PRECISA de ligação à Internet para funcionar
 (vai buscar os dados dos modelos, satélite e radar em tempo real).
 
-PRÓXIMA VERSÃO
+VERSÃO 1.9.0 (30/11/2026)
   • Novo separador «Receitas»: corre scripts MetPy (os exemplos da
     galeria e os teus) dentro da aplicação, com os dados que ela já
     tem — a previsão atual de um modelo ou um evento arquivado. Os

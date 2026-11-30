@@ -5,7 +5,7 @@ import os
 import sys
 from pathlib import Path
 
-VERSION = "1.8.0"
+VERSION = "1.9.0"
 FROZEN = getattr(sys, "frozen", False)   # running from a PyInstaller bundle
 
 
