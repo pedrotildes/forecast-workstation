@@ -1,6 +1,8 @@
 // Forecast Workstation — front-end (vanilla ES module, no build step)
 import * as live from "./live.js";
 import { KINDS as XS_KINDS, LineBox, lineThrough } from "./xsect.js";
+import { PLACES } from "./places.js";
+import { showRecipes } from "./recipes.js";
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const api = (path) => fetch(path).then(async (r) => {
@@ -10,16 +12,6 @@ const api = (path) => fetch(path).then(async (r) => {
 
 const WEEK = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"];
 const MON = ["Jan", "Fev", "Mar", "Abr", "Mai", "Jun", "Jul", "Ago", "Set", "Out", "Nov", "Dez"];
-const PLACES = [
-  ["Lisboa", 38.72, -9.14], ["Porto", 41.15, -8.61], ["Faro", 37.02, -7.93],
-  ["Coimbra", 40.21, -8.43], ["Bragança", 41.81, -6.76], ["Viseu", 40.66, -7.91],
-  ["Évora", 38.57, -7.91], ["Beja", 38.02, -7.86], ["Castelo Branco", 39.82, -7.49],
-  ["Penhas Douradas", 40.41, -7.56], ["Sagres", 37.01, -8.94],
-  ["Ponta Delgada", 37.74, -25.67], ["Lajes (Terceira)", 38.76, -27.09], ["Horta", 38.53, -28.63],
-  ["Funchal", 32.65, -16.91], ["Porto Santo", 33.07, -16.35],
-  ["Madrid", 40.42, -3.70], ["Barcelona", 41.39, 2.17], ["Sevilha", 37.39, -5.98],
-  ["A Corunha", 43.36, -8.41], ["Valência", 39.47, -0.38], ["Bordéus", 44.84, -0.58],
-];
 const MODEL_COLORS = { gfs: "#3b82f6", ecmwf: "#ef4444", aifs: "#22c55e", icon_eu: "#a855f7", era5: "#14b8a6" };
 
 const S = {
@@ -649,15 +641,18 @@ async function setTab(tab) {
   S.tab = tab;
   stop();
   $$(".tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
-  for (const t of ["maps", "sounding", "meteogram", "compare", "extremes", "live", "events", "cases", "alerts"]) $(`#side-${t}`).classList.toggle("hidden", t !== tab);
-  $("#canvas").classList.toggle("hidden", tab === "live" || tab === "events" || tab === "alerts");
+  for (const t of ["maps", "sounding", "meteogram", "compare", "extremes", "live", "events", "cases", "recipes", "alerts"]) $(`#side-${t}`).classList.toggle("hidden", t !== tab);
+  const panel = tab === "events" || tab === "alerts" || tab === "recipes";   // self-contained panels
+  $("#canvas").classList.toggle("hidden", tab === "live" || panel);
   if (tab !== "cases") { $("#scene3d").classList.add("hidden"); stop3d(); }
   $("#ev-panel").classList.toggle("hidden", tab !== "events");
   $("#al-panel").classList.toggle("hidden", tab !== "alerts");
-  $("#model-bar").classList.toggle("hidden", tab === "live" || tab === "events" || tab === "cases" || tab === "alerts");
-  $("#timeline").classList.toggle("hidden", tab === "events" || tab === "alerts");
+  $("#rc-panel").classList.toggle("hidden", tab !== "recipes");
+  $("#model-bar").classList.toggle("hidden", tab === "live" || tab === "cases" || panel);
+  $("#timeline").classList.toggle("hidden", panel);
   if (tab === "events") { live.hide(); await showEvents(); return; }
   if (tab === "alerts") { live.hide(); await showAlerts(); return; }
+  if (tab === "recipes") { live.hide(); await showRecipes(); return; }
   if (tab === "cases") { live.hide(); await showCases(); return; }
   if (tab === "live") {
     status("A obter imagens de satélite…");
@@ -1559,7 +1554,8 @@ async function init() {
   setInterval(refreshAlertBadge, 300000);
 
   document.addEventListener("keydown", (e) => {
-    if (["INPUT", "SELECT"].includes(document.activeElement.tagName)) return;
+    if (["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement.tagName)) return;
+    if (["events", "alerts", "recipes"].includes(S.tab)) return;      // panels without a timeline
     if (e.key === "ArrowRight") stepBy(1);
     else if (e.key === "ArrowLeft") stepBy(-1);
     else if (e.key === " ") { e.preventDefault(); S.playing ? stop() : play(); }

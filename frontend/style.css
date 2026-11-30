@@ -228,3 +228,43 @@ textarea { background: var(--panel-2); border: 1px solid var(--line); border-rad
 .s3d-box { align-items: center; gap: 6px; }
 .s3d-box input { width: 70px; }
 .s3d-box span { color: var(--muted); font-size: 12px; }
+
+/* ---------------------------------------------------------------- recipes tab */
+.rc-card small { display: block; margin-top: 2px; }
+.rc-warn-ico, .rc-warn { color: #fbbf24; }
+.rc-warn { font-size: 12.5px; margin: 4px 0; }
+.rc-path { word-break: break-all; font-size: 11px; }
+#rc-msg.err { color: var(--err); }
+.rc-form { max-width: 900px; }
+.rc-form h3 { font-size: 11px; text-transform: uppercase; letter-spacing: .6px; color: var(--muted); margin: 14px 0 6px; font-weight: 600; }
+.rc-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px 12px; }
+.rc-field { display: flex; flex-direction: column; gap: 3px; color: var(--muted); font-size: 11px; }
+.rc-field > span { text-transform: none; }
+.rc-form > .rc-field { margin-bottom: 8px; max-width: 420px; }
+.rc-wide { grid-column: span 2; }
+.rc-ab-row { display: grid; grid-template-columns: 18px 1fr 1fr; gap: 8px 12px; align-items: end; margin-top: 6px; max-width: 520px; }
+.rc-ab { color: var(--accent); padding-bottom: 8px; }
+.rc-panel select:disabled { opacity: .6; }
+.rc-panel .ev-actions button:disabled { opacity: .45; cursor: default; }
+.rc-panel .ev-actions button.busy { opacity: 1; background: var(--panel-2); color: var(--accent); border: 1px solid var(--accent); }
+.rc-savebox { display: flex; gap: 10px; align-items: end; max-width: 520px; margin: -4px 0 12px;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
+.rc-savebox .rc-field { flex: 1; }
+.rc-savebox .primary { width: auto; padding: 7px 16px; }
+.rc-error { background: #2a1517; border: 1px solid #7f1d1d; color: #fecaca; padding: 12px 16px; border-radius: 8px;
+  max-width: 900px; margin: 8px 0 14px; }
+.rc-error.rc-warnbox { background: #2a2414; border-color: #7c5e10; color: #fde68a; }
+.rc-error pre, .rc-out { font: 12.5px/1.45 ui-monospace, "SF Mono", Menlo, Consolas, monospace; white-space: pre-wrap; }
+.rc-code { background: #1a0d0f; border-radius: 6px; padding: 8px 10px; margin: 8px 0 6px; color: #fff; overflow-x: auto; }
+.rc-hint { color: #fde68a; margin-top: 6px; }
+.rc-error details { margin-top: 8px; color: var(--muted); }
+.rc-error summary { cursor: pointer; }
+.rc-error details pre { max-height: 320px; overflow: auto; background: #120a0b; padding: 8px 10px; border-radius: 6px; }
+.rc-figs { display: flex; flex-direction: column; gap: 14px; max-width: 1200px; }
+.rc-figs figure { margin: 0; background: #fff; border-radius: 6px; overflow: hidden; cursor: zoom-in; }
+.rc-figs img { width: 100%; display: block; }
+.rc-figs figcaption { background: var(--panel); color: var(--muted); font-size: 12px; padding: 6px 10px; }
+.rc-out { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px;
+  max-width: 900px; max-height: 320px; overflow: auto; margin: 0 0 20px; }
+.rc-out.empty { color: var(--muted); }
+.rc-field .seg { align-self: flex-start; }
