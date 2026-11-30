@@ -20,6 +20,7 @@
     <button class="tab" data-tab="live">Satélite/Radar</button>
     <button class="tab" data-tab="events">Eventos</button>
     <button class="tab" data-tab="cases">Casos</button>
+    <button class="tab" data-tab="recipes">Receitas</button>
     <button class="tab" data-tab="alerts">Avisos <span id="al-badge" class="al-badge hidden"></span></button>
   </nav>
   <div class="model-bar" id="model-bar">
@@ -285,6 +286,29 @@
     </section>
   </aside>
 
+  <!-- ======================= sidebar: recipes (MetPy .py files in the teacher's folder) -->
+  <aside class="sidebar hidden" id="side-recipes">
+    <section>
+      <h3>Receitas</h3>
+      <div id="rc-list" class="ev-list"></div>
+    </section>
+    <section>
+      <div class="row"><button class="small-btn" id="rc-folder">Abrir pasta</button>
+        <button class="small-btn" id="rc-restore">Restaurar exemplos</button></div>
+      <button class="small-btn" id="rc-reload">Atualizar lista</button>
+      <p id="rc-msg" class="hint"></p>
+      <p id="rc-path" class="hint rc-path"></p>
+    </section>
+    <section class="hint">
+      Cada receita é um ficheiro <code>.py</code> com MetPy na pasta das receitas. O cabeçalho
+      (<code># Receita:</code>, <code># Descrição:</code>, <code># Dados:</code>, <code># Parâmetro:</code>) dá o
+      nome, o tipo de localização e os parâmetros do formulário. Os dados vêm da biblioteca <code>receita</code>:
+      na fonte <b>Previsão</b>, como nos outros separadores; na fonte <b>Caso</b>, só do arquivo do evento, por isso
+      corre igual sem rede. Depois de alterar uma receita no editor, carregue em «Atualizar lista».
+      «Restaurar exemplos» só repõe os exemplos que faltam; nunca reescreve uma receita existente.
+    </section>
+  </aside>
+
   <!-- ======================= sidebar: alerts (python -m app.alerts) -->
   <aside class="sidebar hidden" id="side-alerts">
     <section>
@@ -476,6 +500,7 @@
     <div id="livemap" class="hidden"></div>
     <div id="ev-panel" class="ev-panel hidden"></div>
     <div id="al-panel" class="ev-panel al-panel hidden"></div>
+    <div id="rc-panel" class="ev-panel rc-panel hidden"></div>
     <div class="canvas" id="canvas">
       <img id="img" alt="">
       <div id="scene3d" class="scene3d hidden"></div>

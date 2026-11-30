@@ -43,5 +43,21 @@ IMG_CACHE = CACHE_DIR / "img"
 for _d in (GRIB_CACHE, IMG_CACHE):
     _d.mkdir(parents=True, exist_ok=True)
 
+
+
+def mpl_config_dir() -> Path | None:
+    """Pasta de configuração e cache de fontes do matplotlib para os processos das receitas.
+
+    Na aplicação empacotada, o runtime hook do PyInstaller aponta ``MPLCONFIGDIR`` para uma
+    pasta temporária nova em cada processo, e cada receita reconstruía a cache de fontes (~10 s).
+    Esta pasta persiste (fora de ``CACHE_DIR``, que a limpeza automática apaga em parte).
+    ``FORECAST_MPLCONFIG`` muda o local (testes). Em desenvolvimento: ``None`` (o normal).
+    """
+    env = os.environ.get("FORECAST_MPLCONFIG")
+    if env:
+        return Path(env)
+    return _user_data_dir() / "matplotlib" if FROZEN else None
+
+
 USER_AGENT = f"Forecast-Workstation/{VERSION} (research)"
 HTTP_TIMEOUT = 60.0

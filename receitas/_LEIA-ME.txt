@@ -1,0 +1,206 @@
+RECEITAS FORECAST — GUIA
+========================
+
+Uma receita é um ficheiro .py normal, nesta pasta, que a Forecast Workstation corre no
+separador «Receitas» com os dados que a aplicação já tem (previsões dos modelos ou casos
+arquivados). A receita trata só do cálculo e da figura: nunca vai buscar dados à internet.
+
+Os ficheiros cujo nome começa por «_» (como este) não aparecem na lista.
+Os exemplos que vêm com a aplicação nunca são reescritos: se editar um, a sua versão fica.
+Para recuperar o original, apague ou mude o nome do seu e carregue em «Restaurar exemplos».
+
+
+1. O CABEÇALHO
+--------------
+
+A receita começa por linhas de comentário que a aplicação lê sem executar o ficheiro:
+
+    # Receita: Skew-T avançado
+    # Descrição: Perfil vertical com parcela, CAPE/CIN e hodógrafa.
+    # Dados: ponto
+    # Parâmetro: parcela = ML (SB, ML, MU)
+    # Parâmetro: topo = 100
+
+    import receita
+    ...
+
+  Receita:     o nome na lista (se faltar, usa-se o nome do ficheiro).
+  Descrição:   opcional, uma linha.
+  Dados:       que local se escolhe no formulário:
+                 região  — uma das regiões da aplicação (também se aceita «regiao»);
+                 ponto   — um local (nome ou latitude/longitude);
+                 linha   — dois pontos A e B (para cortes verticais);
+                 nenhum  — a receita não usa dados da aplicação.
+               Por omissão é «região».
+  Parâmetro:   nome = valor (opção1, opção2, …)
+                 com lista de opções → caixa de escolha;
+                 sem lista           → campo de texto;
+                 o valor é inteiro, decimal ou texto, conforme o que estiver escrito.
+               Pode haver zero ou mais parâmetros. Na receita: receita.p["nome"].
+
+O cabeçalho acaba na primeira linha que não é comentário nem está em branco. Linhas mal
+escritas não impedem a receita de aparecer: o formulário mostra um aviso.
+
+
+2. O MÓDULO receita
+-------------------
+
+«import receita» só funciona dentro da aplicação (o módulo é criado para cada execução).
+
+  receita.p
+      Dicionário com os valores escolhidos no formulário, por exemplo {"parcela": "ML"}.
+
+  receita.contexto
+      fonte          "previsao" ou "caso"
+      modelo         {"id": "gfs", "nome": "GFS"}
+      run, passo     datetime (UTC) da run e passo em horas
+      valido         datetime (UTC) do instante de validade
+      evento         num caso: {"id", "name", "region", "start", "end"}; senão None
+      ponto          {"lat", "lon", "nome"} (Dados: ponto)
+      linha          {"a": {...}, "b": {...}} (Dados: linha)
+      regiao         {"id", "nome", "caixa": (lon0, lon1, lat0, lat1)} (Dados: região)
+      fonte_dados    atribuição dos dados, para pôr na figura
+
+  receita.subtitulo()
+      Texto-padrão da aplicação para o subtítulo, por exemplo
+      «GFS 0.25° · Run 30/11 00 UTC · Válido 01/12 00 UTC (+24 h)» ou, num caso,
+      «ECMWF IFS · evento «Kristin» · Análise 28/01 12 UTC».
+
+  receita.campos(variaveis, niveis=None)  →  xarray.Dataset
+      Campos em grelha no domínio escolhido: a região; a caixa à volta da linha; ou uma
+      caixa de ±5° à volta do ponto.
+        variaveis   lista de nomes curtos (ver secção 3), ex.: ["gh", "t", "u", "v"]
+        niveis      lista em hPa, ex.: [850, 500]; None = todos os níveis disponíveis
+      Coordenadas:
+        isobaric    hPa, da maior pressão (1000 hPa) para a menor (só se houver variáveis em
+                    altitude)
+        latitude, longitude   graus, crescentes
+        time        instante de validade (escalar)
+      Variáveis em altitude: dimensões (isobaric, latitude, longitude);
+      à superfície: (latitude, longitude).
+      Cada variável tem o atributo «units» (que o MetPy/pint percebe) e «long_name».
+      O CRS já vem aplicado: metpy.calc (vorticity, advection, q_vector, …) funciona logo.
+      Se pedir «q» e o modelo só tiver «r» (ou o contrário), a que falta é calculada.
+
+  receita.corte(variaveis, pontos=100)  →  xarray.Dataset
+      O mesmo que campos(), já interpolado ao longo da linha A→B com
+      metpy.interpolate.cross_section: dimensões (isobaric, index), com latitude e
+      longitude de cada ponto do percurso.
+
+  receita.linha_inicio, receita.linha_fim
+      Os pontos A e B como tuplos (lat, lon), para chamar cross_section à mão, como nos
+      exemplos da galeria:  cross_section(ds, receita.linha_inicio, receita.linha_fim)
+
+  receita.sondagem(observada=False)  →  pandas.DataFrame
+      Uma linha por nível, de baixo para cima.
+        coluna        unidade
+        pressure      hPa
+        height        m
+        temperature   °C   (degC)
+        dewpoint      °C   (degC)
+        direction     graus (de onde sopra)
+        speed         kt
+        u_wind        kt
+        v_wind        kt
+      df.units tem estas unidades:
+          from metpy.units import pandas_dataframe_to_unit_arrays
+          d = pandas_dataframe_to_unit_arrays(df)      # d["pressure"] em hPa, …
+      (depois de df.dropna(…) passe as unidades: pandas_dataframe_to_unit_arrays(df,
+      column_units=unidades), com unidades = df.units guardado antes)
+      observada=False: sondagem do modelo no ponto.
+      observada=True:  radiossonda mais próxima (até 150 km) no instante de validade.
+
+  receita.serie(variaveis=None, horas=120)  →  pandas.DataFrame
+      Série temporal no ponto, indexada pelo instante de validade (UTC).
+      Colunas (as que o modelo tiver): t2m, d2m, u10, v10, gust, msl, sp, tp, tcc, lcc,
+      mcc, hcc, cape, mucape, mlcape, t850, gh500.
+      Unidades em df.units (o que vem do modelo, ex.: t2m em K, msl em Pa, tp em mm,
+      acumulada desde o início da run).
+      Previsão: a run escolhida, do passo 0 até «horas».
+      Caso: a cadeia de análises do evento (horas é ignorado); o que faltar fica NaN.
+
+  receita.ReceitaErro
+      Exceção com mensagem em português. Use-a para explicar um problema ao utilizador:
+          raise receita.ReceitaErro("Esta receita precisa de um ponto em terra.")
+      O painel de erro mostra só a mensagem.
+
+
+3. NOMES CURTOS DAS VARIÁVEIS
+-----------------------------
+
+  Em altitude (níveis de pressão):
+    t     temperatura                      K
+    gh    altura geopotencial              gpm (= m)
+    u, v  componentes do vento             m/s
+    w     velocidade vertical (ómega)      Pa/s
+    r     humidade relativa                %
+    q     humidade específica              kg/kg
+
+  À superfície:
+    msl   pressão ao nível médio do mar    Pa
+    sp    pressão à superfície             Pa
+    orog  orografia do modelo              m
+    t2m   temperatura a 2 m                K
+    d2m   ponto de orvalho a 2 m           K
+    u10, v10   vento a 10 m                m/s
+    gust  rajada a 10 m                    m/s
+    tp    precipitação acumulada (run)     mm
+    cape, mlcape, mucape, cin              J/kg
+    pwat  água precipitável                mm
+    tcc, lcc, mcc, hcc  nebulosidade       %
+    refc  refletividade composta           dBZ
+    frzl  altitude da isotérmica de 0 °C   m
+    tmax, tmin                             K
+
+  Nem todos os modelos têm todas as variáveis. Se pedir uma que não existe, a mensagem de
+  erro diz quais há.
+
+
+4. COMO ADAPTAR UM EXEMPLO DA GALERIA EM TRÊS PASSOS
+----------------------------------------------------
+
+  1) Copie o exemplo para esta pasta (botão «Abrir pasta») e escreva o cabeçalho no topo:
+     «# Receita:», «# Dados:» e, se quiser, «# Parâmetro:».
+
+  2) Troque a leitura dos dados por uma linha da receita:
+       xr.open_dataset(get_test_data('narr_example.nc', False))  →  receita.campos([...])
+       df = WyomingUpperAir.request_data(...)                     →  receita.sondagem()
+       leitura de um CSV de estação                               →  receita.serie()
+     e apague «from metpy.cbook import get_test_data» e os imports do siphon.
+
+  3) Acerte os nomes das variáveis (ex.: data['Temperature'] → ds['t'],
+     data['Geopotential_height'] → ds['gh'], ds['isobaric'] fica igual) e a área do mapa
+     (ax.set_extent(receita.contexto.regiao["caixa"], crs=ccrs.PlateCarree())).
+     Ponha receita.subtitulo() no título e receita.contexto.fonte_dados na figura.
+
+  plt.show() pode ficar: na aplicação não faz nada e as figuras abertas são guardadas no
+  fim. O texto impresso com print() aparece no painel «Saída».
+
+
+5. FONTE «CASO»: SÓ O ARQUIVO
+-----------------------------
+
+  Com a fonte «Caso», os dados vêm só do arquivo do evento, nunca da internet: a receita
+  corre sempre igual, com ou sem rede (bom para aulas).
+  - O arquivo guarda só a região do evento; o ponto e a linha têm de estar dentro dela.
+  - Nos passos diferentes de 0, só os níveis principais (1000–250 hPa) estão guardados;
+    nos passos horários 1–6, só msl, tp, gust, u10, v10 e t2m.
+  - O que não estiver arquivado dá um erro que diz o que existe, por exemplo:
+    «O arquivo do evento guarda neste instante: 1000, 925, 850, 700, 600, 500, 400, 300,
+     250 hPa; pediu 150 hPa (t).»
+  Para uma aula sem rede com a fonte «Previsão», corra a receita uma vez antes, para
+  encher a cache.
+
+
+6. AS RECEITAS QUE VÊM COM A APLICAÇÃO
+--------------------------------------
+
+  Skew-T avançado                    ponto   sondagem, parcela, CAPE/CIN, hodógrafa
+  Mapa de quatro painéis             região  300 / 500 / 850 hPa e superfície
+  Corte vertical θ, vento e humidade linha   θ, HR, vento normal e barbelas
+  Análise isentrópica                região  pressão, vento, HR e Montgomery em θ
+  Q-vectors e forçamento             região  vetores Q e −2∇·Q
+  Meteograma MetPy                   ponto   vento, T/Td, HR, pressão e precipitação
+
+  São adaptações de exemplos da galeria MetPy (https://unidata.github.io/MetPy/,
+  licença BSD-3), com comentários em português nos passos principais.
