@@ -15,6 +15,8 @@ from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
+from .casetime import run_step_at as _xs_run_step
+from .casetime import upper_ok
 from .config import FRONTEND_DIR, IMG_CACHE, VERSION
 from .maps.compose import PRESETS, build_job, fmt_time, preset_layers
 from .models import MODELS, FieldUnavailable, get_model
@@ -1087,30 +1089,10 @@ async def case_xtimes(eid: str, model: str = "ecmwf"):
         # intermediate analyses archived as short steps of the previous run (ERA5: every 3 h)
         for h in range(1, 6):
             if h in archive.archived_steps(model, t) and t + dt.timedelta(hours=h) <= t1 and \
-                    _xs_upper_ok(model, t, h):
+                    upper_ok(model, t, h):
                 out.append({"time": (t + dt.timedelta(hours=h)).isoformat(), "archived": True})
         t += dt.timedelta(hours=6)
     return out
-
-
-def _xs_upper_ok(model: str, run, step: int) -> bool:
-    """True when the step holds pressure-level fields (not only surface ones)."""
-    from . import archive
-    d = archive._path(model, run, step, ("t", 500)).parent
-    return d.exists() and any(d.glob("t_*.npz"))
-
-
-def _xs_run_step(model: str, t):
-    """(run, step) holding the analysis valid at t: the run at t, else a short step of the
-    previous 6-hourly run (ERA5 3-hourly analyses)."""
-    from . import archive
-    if 0 in archive.archived_steps(model, t):
-        return t, 0
-    r = t.replace(hour=(t.hour // 6) * 6)
-    h = int((t - r).total_seconds() // 3600)
-    if h and h in archive.archived_steps(model, r) and _xs_upper_ok(model, r, h):
-        return r, h
-    return t, 0
 
 
 @app.get("/api/cases/{eid}/xsection.png")
