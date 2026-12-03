@@ -1,0 +1,320 @@
+"""Figuras para as redes e ficha da proposta (figures.trend(social=True), alerts/social/ficha.py)."""
+import asyncio
+import datetime as dt
+import json
+import sys
+from pathlib import Path
+
+import pytest
+from PIL import Image
+
+from alerts_social_helpers import codigo, dia, evento, fixture
+from app.alerts import figures
+from app.alerts.social import escolha, frases, texto
+from app.alerts.social import ficha as F
+
+UTC = dt.timezone.utc
+AGORA = dt.datetime(2026, 12, 3, 8, 30, tzinfo=UTC)
+LEGENDA_3DEZ = ("de probabilidade de o nevoeiro durar 72 horas seguidas no distrito da Guarda, "
+                "o nível laranja dos critérios do IPMA.")
+
+
+# ------------------------------------------------------------------------- apoio
+def _png(path: Path, tamanho=(60, 40)) -> Path:
+    Image.new("RGB", tamanho, "white").save(path, "PNG")
+    return path
+
+
+def _figs(tmp_path, evs, com_tendencia=True, com_sinoptico=True) -> dict:
+    figs = {}
+    for e in evs:
+        figs[f"prob_{e['phen']}"] = _png(tmp_path / f"prob_{e['phen']}_x.png")
+    if com_tendencia:
+        figs["tendencia"] = _png(tmp_path / "tendencia_x.png", (80, 72))
+    if com_sinoptico:
+        figs["sinoptico"] = _png(tmp_path / "sinoptico_x.png", (80, 60))
+    return figs
+
+
+def _3dez(tmp_path, forma="completa", **kw):
+    f = fixture()
+    ev, oficiais = f["evento"], f["ipma_active"]
+    resumo = escolha.resumo_situacao([ev], oficiais)
+    figs = kw.pop("figs", None)
+    if figs is None:
+        figs = _figs(tmp_path, [ev])
+    txt = texto.texto([ev], "completa", oficiais)
+    proposta, ficheiros = F.ficha([ev], forma, oficiais, figs, txt, resumo, AGORA, **kw)
+    return proposta, ficheiros, ev, oficiais, resumo
+
+
+def _escrever(pasta: Path, proposta: dict, ficheiros: dict) -> Path:
+    import shutil
+    pasta.mkdir(parents=True, exist_ok=True)
+    for nome, origem in ficheiros.items():
+        shutil.copyfile(origem, pasta / nome)
+    (pasta / "proposta.json").write_text(json.dumps(proposta, ensure_ascii=False, indent=2),
+                                         encoding="utf-8")
+    return pasta
+
+
+def _validar(pasta):
+    sys.path.insert(0, "/Users/pedrotildes/Projetos/Isoline/publicador")
+    proposta = pytest.importorskip("publicador.proposta")
+    return proposta.validar(pasta)
+
+
+# ------------------------------------------------------------------------- trend social
+def _runs(tmp_path, monkeypatch, ev):
+    for run, p in (("2026120200", 0.5), ("2026120300", 0.64)):
+        d = tmp_path / "runs" / run
+        d.mkdir(parents=True)
+        sig = {"signals": {ev["phen"]: {ev["days"][0]: {
+            c: {"p_o": p, "p_r": 0.0} for c in ev["areas"]}}}}
+        (d / "signals.json").write_text(json.dumps(sig))
+    monkeypatch.setattr(figures, "RUNS_DIR", tmp_path / "runs")
+
+
+def _tamanho(png: bytes) -> tuple[int, int]:
+    return figures._png_size(png)
+
+
+def test_trend_social_tamanho(tmp_path, monkeypatch):
+    ev = fixture()["evento"]
+    _runs(tmp_path, monkeypatch, ev)
+    l, a = _tamanho(figures.trend(ev, social=True))
+    assert 1070 <= l <= 1090 and 900 <= a <= 1100
+    assert _tamanho(figures.trend(ev)) == (1150, 420)
+    assert _tamanho(figures.trend(ev, social=False)) == (1150, 420)
+
+
+def test_synoptic_preset():
+    assert figures.synoptic_preset({"phen": "nevoeiro"}) == "clouds"
+    assert figures.synoptic_preset({"phen": "vento"}) == "sfc_precip"
+    assert figures.synoptic_preset({"phen": "trovoada"}) == "cape"
+    assert figures.synoptic_preset({"phen": "neve"}) == "t850"
+    assert figures.synoptic_preset({"phen": "calor"}) == "t850"
+    for p in ("vento", "chuva", "chuva1h", "mar", "trovoada", "neve", "nevoeiro", "calor", "frio"):
+        assert figures.synoptic_preset({"phen": p}) in frases.SUBTITULO_SINOPTICO
+
+
+# ------------------------------------------------------------------------- ficha
+def test_ficha_3dez(tmp_path):
+    proposta, ficheiros, ev, oficiais, resumo = _3dez(tmp_path)
+    assert proposta["versao"] == 1 and proposta["acao"] == "propor"
+    assert proposta["serie"] == "situacao-20261203"
+    assert proposta["origem"] == "forecast-avisos" and proposta["categoria"] == "previsao"
+    assert proposta["id"] == "forecast-avisos.situacao-20261203.2026120300.completa.1"
+    assert proposta["registo"] == resumo and proposta["renovacao"] is False
+    assert proposta["criada"] == "2026-12-03T08:30:00Z"
+    assert proposta["valida_ate"] == "2026-12-03T22:30:00Z"
+    capa = proposta["capa"]
+    assert capa["titulo"] == "Nevoeiro persistente"
+    assert capa["numero"] == "64 %" and capa["cor"] == "laranja" and capa["linhas"] is None
+    assert capa["numero_legenda"] == LEGENDA_3DEZ
+    assert capa["onde_quando"] == "Norte e Centro · quinta-feira, 3 de dezembro"
+    assert capa["nota"].startswith("IPMA: aviso amarelo de nevoeiro")
+    slides = proposta["slides"]
+    assert len(slides) + 1 == 4
+    assert [s["figura"] for s in slides] == ["prob_nevoeiro.png", "tendencia.png", "sinoptico.png"]
+    assert set(ficheiros) == {"prob_nevoeiro.png", "tendencia.png", "sinoptico.png"}
+    assert slides[0]["recorte_topo"] == 0.065
+    assert slides[0]["titulo"] == frases.TITULO_PROB["nevoeiro"]
+    assert slides[0]["subtitulo"] == "ensemble ECMWF, 50 membros · qui 3 dez"
+    assert "Guarda 64 %" in slides[0]["alt"]
+    assert slides[1]["titulo"] == "Como a previsão evoluiu"
+    assert slides[1]["subtitulo"] == "Probabilidade na Guarda, previsão a previsão"
+    assert slides[2]["titulo"] == "Porquê: a situação sinóptica"
+    assert slides[2]["subtitulo"] == frases.SUBTITULO_SINOPTICO["clouds"]
+    for im in [capa] + slides:
+        assert 0 < len(im["alt"]) <= 300
+    pasta = _escrever(tmp_path / "caixa" / proposta["id"], proposta, ficheiros)
+    p, motivo = _validar(pasta)
+    assert motivo is None and isinstance(p, dict)
+
+
+def _temporal():
+    ev = [evento("vento", [dia(7), dia(8)], {"Guarda": 0.7}, "laranja", eid="v"),
+          evento("chuva", [dia(8)], {"Guarda": 0.9}, "vermelho", eid="c"),
+          evento("mar", [dia(8)], {"Guarda": 0.65}, "laranja", eid="m")]
+    return ev
+
+
+def test_ficha_temporal_ordem_e_limite(tmp_path):
+    evs = _temporal()
+    resumo = escolha.resumo_situacao(evs, [])
+    figs = _figs(tmp_path, evs)
+    txt = texto.texto(evs, "completa", [])
+    proposta, ficheiros = F.ficha(evs, "completa", [], figs, txt, resumo, AGORA)
+    nomes = [s["figura"] for s in proposta["slides"]]
+    assert nomes == ["prob_chuva.png", "prob_vento.png", "prob_mar.png", "tendencia.png",
+                     "sinoptico.png"]
+    assert proposta["capa"]["cor"] == "vermelho" and proposta["capa"]["titulo"].startswith("Chuva forte")
+    assert 1 + len(proposta["slides"]) <= 10
+
+
+def test_ficha_nove_fenomenos_dez_imagens(tmp_path):
+    phens = ["vento", "chuva", "chuva1h", "calor", "frio", "mar", "neve", "trovoada", "nevoeiro"]
+    evs = [evento(p, [dia(7)], {"Guarda": 0.5 + i / 100}, "laranja", eid=p)
+           for i, p in enumerate(phens)]
+    resumo = escolha.resumo_situacao(evs, [])
+    proposta, ficheiros = F.ficha(evs, "completa", [], _figs(tmp_path, evs), "x", resumo, AGORA)
+    assert 1 + len(proposta["slides"]) == 10
+    assert proposta["slides"][-2]["figura"] == "tendencia.png"
+    assert proposta["slides"][-1]["figura"] == "sinoptico.png"
+
+
+def test_ficha_sem_figuras(tmp_path):
+    proposta, ficheiros = _3dez(tmp_path, figs={})[:2]
+    assert proposta["slides"] == [] and ficheiros == {}
+    pasta = _escrever(tmp_path / "c" / "p", proposta, ficheiros)
+    p, motivo = _validar(pasta)
+    assert motivo is None
+
+
+def test_ficha_figura_em_falta_fica_de_fora(tmp_path):
+    f = fixture()["evento"]
+    figs = _figs(tmp_path, [f], com_tendencia=False)
+    proposta, ficheiros = _3dez(tmp_path, figs=figs)[:2]
+    assert [s["figura"] for s in proposta["slides"]] == ["prob_nevoeiro.png", "sinoptico.png"]
+
+
+def test_ficha_atualizacao_numero_desceu_e_renovacao(tmp_path):
+    f = fixture()
+    ev = f["evento"]
+    ev["areas"]["GDA"]["prev_p_o"] = 0.80
+    resumo = escolha.resumo_situacao([ev], f["ipma_active"])
+    figs = _figs(tmp_path, [ev])
+    p, _ = F.ficha([ev], "atualizacao", f["ipma_active"], figs, "x", resumo, AGORA,
+                   renovacao=True, n=3)
+    assert p["capa"]["cor"] == "neutro" and p["capa"]["numero"] == "64 %"
+    assert p["renovacao"] is True and p["id"].endswith(".atualizacao.3")
+
+
+def test_ficha_cancelamento_so_capa_e_tendencia(tmp_path):
+    p, ficheiros = _3dez(tmp_path, "cancelamento", n=2)[:2]
+    assert [s["figura"] for s in p["slides"]] == ["tendencia.png"]
+    assert set(ficheiros) == {"tendencia.png"}
+    assert p["valida_ate"] == "2026-12-05T08:30:00Z"
+    assert p["capa"]["numero"] is None and p["capa"]["linhas"]
+    pasta = _escrever(tmp_path / "k" / "p", p, ficheiros)
+    assert _validar(pasta)[1] is None
+
+
+def test_ficha_verificacao_linhas(tmp_path):
+    p, ficheiros = _3dez(tmp_path, "verificacao")[:2]
+    capa = p["capa"]
+    assert capa["numero"] is None and capa["cor"] == "neutro"
+    assert isinstance(capa["linhas"], list) and 1 <= len(capa["linhas"]) <= 4
+    assert [s["figura"] for s in p["slides"]] == ["tendencia.png"]
+    assert p["valida_ate"] == "2026-12-05T08:30:00Z"
+
+
+def test_ficha_ilhas_regiao_e_serie_dada(tmp_path):
+    ev = evento("vento", [dia(7)], {"MCN": 0.7}, "laranja", eid="v")
+    resumo = escolha.resumo_situacao([ev], [])
+    p, _ = F.ficha([ev], "completa", [], _figs(tmp_path, [ev]), "x", resumo, AGORA,
+                   serie="situacao-20261207-2")
+    assert p["serie"] == "situacao-20261207-2"
+    assert p["id"].startswith("forecast-avisos.situacao-20261207-2.")
+    assert "Costa norte da Madeira 70 %" in p["slides"][0]["alt"]
+    assert "Madeira" in p["slides"][0]["alt"]
+
+
+# ------------------------------------------------------------------------- valida_ate
+def test_valida_ate():
+    ev = [evento("vento", [dia(3)], ["Guarda"], "laranja", eid="v")]
+    # no próprio dia, a meio da tarde: o fim do dia em Lisboa chega antes de +14 h
+    a = dt.datetime(2026, 12, 3, 12, 0, tzinfo=UTC)
+    assert F.valida_ate(ev, "completa", a) == dt.datetime(2026, 12, 3, 23, 59, 59, tzinfo=UTC)
+    # de manhã, +14 h chega antes do fim do dia
+    assert F.valida_ate(ev, "completa", dt.datetime(2026, 12, 3, 8, 30, tzinfo=UTC)) \
+        == dt.datetime(2026, 12, 3, 22, 30, tzinfo=UTC)
+    # dia seguinte, entregue à noite: +14 h
+    ev2 = [evento("vento", [dia(4)], ["Guarda"], "laranja", eid="v")]
+    assert F.valida_ate(ev2, "completa", dt.datetime(2026, 12, 3, 20, 30, tzinfo=UTC)) \
+        == dt.datetime(2026, 12, 4, 10, 30, tzinfo=UTC)
+    # verão: o fim do dia em Lisboa é 22:59:59 UTC
+    ev3 = [evento("vento", [dt.date(2026, 7, 10)], ["Guarda"], "laranja", eid="v")]
+    assert F.valida_ate(ev3, "completa", dt.datetime(2026, 7, 10, 12, 0, tzinfo=UTC)) \
+        == dt.datetime(2026, 7, 10, 22, 59, 59, tzinfo=UTC)
+    # cancelamento e verificação: +48 h
+    assert F.valida_ate(ev, "cancelamento", a) == a + dt.timedelta(hours=48)
+    assert F.valida_ate(ev, "verificacao", a) == a + dt.timedelta(hours=48)
+
+
+# ------------------------------------------------------------------------- figuras
+def _ev_fig(tmp_path, monkeypatch):
+    ev = fixture()["evento"]
+    monkeypatch.setattr(figures, "FIG_DIR", tmp_path / "figs")
+    _runs(tmp_path, monkeypatch, ev)
+    return ev
+
+
+def _pasta_fig(tmp_path, ev):
+    d = tmp_path / "figs" / ev["id"] / "2026120300"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def test_figuras_usa_o_que_existe_sem_render(tmp_path, monkeypatch):
+    ev = _ev_fig(tmp_path, monkeypatch)
+    d = _pasta_fig(tmp_path, ev)
+    _png(d / "prob_portugal.png")
+    _png(d / "sinoptico.png")
+    chamadas = []
+
+    async def render(e, log=print):
+        chamadas.append(e["id"])
+        return []
+
+    monkeypatch.setattr(figures, "render_all", render)
+    out = asyncio.run(F.figuras([ev], ev, lambda m: None))
+    assert chamadas == []
+    assert set(out) == {"prob_nevoeiro", "tendencia", "sinoptico"}
+    assert out["prob_nevoeiro"] == d / "prob_portugal.png"
+    l, a = _tamanho(out["tendencia"].read_bytes())
+    assert 1070 <= l <= 1090
+
+
+def test_figuras_render_uma_vez_por_evento(tmp_path, monkeypatch):
+    ev = _ev_fig(tmp_path, monkeypatch)
+    d = _pasta_fig(tmp_path, ev)
+    chamadas = []
+
+    async def render(e, log=print):
+        chamadas.append(e["id"])
+        _png(d / "prob_portugal.png")
+        _png(d / "sinoptico.png")
+        return []
+
+    monkeypatch.setattr(figures, "render_all", render)
+    out = asyncio.run(F.figuras([ev, ev], ev, lambda m: None))
+    assert chamadas == [ev["id"]]
+    assert "prob_nevoeiro" in out and "sinoptico" in out
+
+
+def test_figuras_falhas_ficam_de_fora(tmp_path, monkeypatch):
+    ev = _ev_fig(tmp_path, monkeypatch)
+    _pasta_fig(tmp_path, ev)
+    registo = []
+
+    async def render(e, log=print):
+        raise RuntimeError("sem dados")
+
+    monkeypatch.setattr(figures, "render_all", render)
+    monkeypatch.setattr(figures, "RUNS_DIR", tmp_path / "vazio")      # sem tendência
+    out = asyncio.run(F.figuras([ev], ev, registo.append))
+    assert out == {}
+    assert registo and all(isinstance(m, str) for m in registo)
+
+
+def test_regiao_com_mais_areas():
+    ev = evento("vento", [dia(7)], {"Guarda": 0.7, "Viseu": 0.6, "MCN": 0.9}, "laranja")
+    assert F._regiao(ev) == "portugal"
+    ev = evento("vento", [dia(7)], {"MCN": 0.7, "MCS": 0.6, "Guarda": 0.9}, "laranja")
+    assert F._regiao(ev) == "madeira"
+    ev = evento("vento", [dia(7)], {"MCN": 0.7, "Guarda": 0.9}, "laranja")
+    assert F._regiao(ev) == "portugal"                       # empate: continente primeiro
+    ev = evento("vento", [dia(7)], {"MCN": 0.7, "AOC": 0.9}, "laranja")
+    assert F._regiao(ev) == "madeira"

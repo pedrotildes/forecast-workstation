@@ -1,0 +1,253 @@
+"""Figuras para as redes e a ficha da proposta (``proposta.json`` e imagens) no contrato do
+publicador do Isoline (``~/Projetos/Isoline/publicador/README.md``).
+
+``figuras`` reúne os ficheiros que existem (renderizando uma vez por evento o que falte);
+``ficha`` monta a proposta com o que lhe derem: sem uma figura, o diapositivo fica de fora.
+"""
+from __future__ import annotations
+
+import asyncio
+import datetime as dt
+import re
+import tempfile
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from .. import figures
+from ..areas import DISTRICTS, by_code
+from ..messages import ens_label, fmt_days
+from ...regions import REGIONS
+from . import escolha, frases
+from . import texto as textos
+
+MAX_IMAGENS = 10
+MAX_ALT = 300
+RECORTE_TOPO = 0.065               # a faixa de título dos mapas de probabilidade
+_LISBOA = ZoneInfo("Europe/Lisbon")
+_UTC = dt.timezone.utc
+_REGIOES = ("portugal", "madeira", "azores")      # desempate: continente, Madeira, Açores
+_ESTADOS = ("laranja", "vermelho", "vigilancia")
+
+
+# ------------------------------------------------------------------------- figuras
+def _regiao(ev: dict) -> str:
+    """A região com mais áreas do evento (laranja, vermelho ou vigilância); empate: a primeira de
+    continente, Madeira, Açores."""
+    cont = dict.fromkeys(_REGIOES, 0)
+    for code, a in ev["areas"].items():
+        if a.get("status") in _ESTADOS:
+            cont[figures.REGION_OF[by_code()[code].group]] += 1
+    return max(_REGIOES, key=lambda r: (cont[r], -_REGIOES.index(r)))
+
+
+def _run(ev: dict) -> str:
+    return dt.datetime.fromisoformat(ev["last_run"]).strftime("%Y%m%d%H")
+
+
+def _um_por_fenomeno(evs: list[dict]) -> list[dict]:
+    """Um evento por fenómeno (o mais grave), do mais grave ao menos grave."""
+    por_id = {e["id"]: e for e in evs}
+    vistos, out = set(), []
+    for r in escolha.ordem([escolha.resumo_fenomeno(e, []) for e in evs]):
+        if r["fenomeno"] not in vistos:
+            vistos.add(r["fenomeno"])
+            out.append(por_id[r["evento"]])
+    return out
+
+
+async def figuras(evs: list[dict], principal: dict, log) -> dict[str, Path]:
+    """``prob_<fenómeno>``, ``tendencia`` e ``sinoptico``: o que existir em
+    ``FIG_DIR/<evento>/<run>/`` e, se faltar, o que ``render_all`` fizer (no máximo uma vez por
+    evento). O que falhar fica de fora, com uma linha no registo. A tendência vai para uma pasta
+    temporária que fica a cargo de quem entrega."""
+    out: dict[str, Path] = {}
+    renderizados: set[str] = set()
+
+    async def obter(ev: dict, nome: str) -> Path | None:
+        p = figures.FIG_DIR / ev["id"] / _run(ev) / f"{nome}.png"
+        if not p.exists() and ev["id"] not in renderizados:
+            renderizados.add(ev["id"])
+            try:
+                await figures.render_all(ev, log)
+            except Exception as e:  # noqa: BLE001 — a proposta sai com as figuras que houver
+                log(f"social: render_all de {ev['id']} falhou: {e}")
+        if p.exists():
+            return p
+        log(f"social: sem a figura {nome} de {ev['id']}")
+        return None
+
+    for ev in _um_por_fenomeno(evs):
+        try:
+            if (p := await obter(ev, f"prob_{_regiao(ev)}")):
+                out[f"prob_{ev['phen']}"] = p
+        except Exception as e:  # noqa: BLE001
+            log(f"social: mapa de {ev.get('id')}: {e}")
+    try:
+        if (p := await obter(principal, "sinoptico")):
+            out["sinoptico"] = p
+    except Exception as e:  # noqa: BLE001
+        log(f"social: sinótica de {principal.get('id')}: {e}")
+    try:
+        png = await asyncio.to_thread(figures.trend, principal, True)
+        if png:
+            p = Path(tempfile.mkdtemp(prefix="isoline-tendencia-")) / "tendencia.png"
+            p.write_bytes(png)
+            out["tendencia"] = p
+        else:
+            log(f"social: sem tendência de {principal.get('id')} (menos de 2 runs)")
+    except Exception as e:  # noqa: BLE001
+        log(f"social: tendência de {principal.get('id')}: {e}")
+    return out
+
+
+# ------------------------------------------------------------------------- validade
+def valida_ate(evs: list[dict], forma: str, agora: dt.datetime) -> dt.datetime:
+    """Cancelamento e verificação: ``agora`` + 48 h. Os outros: o mais cedo entre ``agora`` + 14 h
+    e o fim do último dia da situação em Lisboa (23:59:59)."""
+    if agora.tzinfo is None:
+        agora = agora.replace(tzinfo=_UTC)
+    if forma in ("cancelamento", "verificacao"):
+        return agora + dt.timedelta(hours=48)
+    dias = textos._dias(evs)
+    limite = agora + dt.timedelta(hours=14)
+    if not dias:
+        return limite
+    fim = dt.datetime.combine(dt.date.fromisoformat(dias[-1]) + dt.timedelta(days=1),
+                              dt.time(), tzinfo=_LISBOA).astimezone(_UTC) - dt.timedelta(seconds=1)
+    return min(limite, fim)
+
+
+def _iso(t: dt.datetime) -> str:
+    return t.astimezone(_UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+# ------------------------------------------------------------------------- textos da capa
+def _alt(s: str) -> str:
+    return s if len(s) <= MAX_ALT else s[:MAX_ALT - 1].rstrip() + "…"
+
+
+def _pc(x) -> int:
+    return round(100 * float(x or 0.0))
+
+
+def _onde_legenda(code: str) -> str:
+    """«no distrito da Guarda», «na costa norte da Madeira»."""
+    if code in DISTRICTS:
+        return "no " + frases.AREA[code][2][len("do "):]
+    return frases.AREA[code][1]
+
+
+def _onde_quando(evs: list[dict], dias: list[str]) -> str:
+    o = re.sub(r"\b(no|na|nos|nas) ", "", textos.onde(evs))
+    d = textos.dias_extenso(dias)
+    return f"{o} · {d}" if o else d
+
+
+def _capa(evs, forma, oficiais, resumo, ordem_phens, principal_ev, dias) -> dict:
+    nomes = textos._cap(textos._lista([textos._nome(p) for p in ordem_phens]))
+    rp = resumo["fenomenos"][resumo["principal"]]
+    cabe = {"titulo": nomes, "onde_quando": _onde_quando(evs, dias), "numero": None,
+            "cor": "neutro", "linhas": None, "numero_legenda": None, "nota": None, "alt": ""}
+    onde = textos.onde(evs)
+    if forma == "cancelamento":
+        o = textos._lista([textos._com_artigo(p) for p in ordem_phens])
+        cabe["linhas"] = ["Já não está previsto"]
+        cabe["numero_legenda"] = f"a nossa previsão deixou de mostrar {o}."
+        cabe["alt"] = _alt(f"Capa: a previsão deixou de mostrar {o}.")
+        return cabe
+    if forma == "verificacao":
+        linhas = [f"{frases.NOME[p]} {textos._em(r['area'])}: {_pc(r['numero'])} %"
+                  for p in ordem_phens[:4] if (r := resumo["fenomenos"][p])["area"] in frases.AREA]
+        cabe["linhas"] = linhas or [frases.NOME[ordem_phens[0]]]
+        cabe["numero_legenda"] = "o que publicámos, para comparar com o que aconteceu."
+        cabe["alt"] = _alt(f"Capa: balanço da previsão de {textos._lista([textos._nome(p) for p in ordem_phens])}: "
+                           + "; ".join(cabe["linhas"]) + ".")
+        return cabe
+    area = rp["area"]
+    pc = _pc(rp["numero"])
+    cabe["numero"] = f"{pc} %"
+    cabe["cor"] = rp["cor"]
+    if forma == "atualizacao" and principal_ev is not None and rp["nivel"] != "vermelho":
+        a = (principal_ev.get("areas") or {}).get(area) or {}
+        if a.get("prev_p_o") is not None and _pc(a.get("p_o")) < _pc(a["prev_p_o"]):
+            cabe["cor"] = "neutro"
+    if area in frases.AREA:
+        cabe["numero_legenda"] = (f"de probabilidade de {frases.CRITERIO[rp['fenomeno']]} "
+                                  f"{_onde_legenda(area)}, o nível {rp['cor']} dos critérios do IPMA.")
+    cabe["nota"] = escolha.frase_ipma(ordem_phens, dias, oficiais, True)
+    nome_area = frases.AREA[area][0] if area in frases.AREA else ""
+    cabe["alt"] = _alt(f"Capa: {textos._lista([textos._nome(p) for p in ordem_phens])}"
+                       + (f" {onde}" if onde else "") + f", {nome_area} {pc} %.")
+    return cabe
+
+
+# ------------------------------------------------------------------------- ficha
+def ficha(evs: list[dict], forma: str, oficiais, figs: dict[str, Path], texto: str, resumo: dict,
+          agora: dt.datetime, renovacao: bool = False, *, n: int = 1,
+          serie: str | None = None) -> tuple[dict, dict[str, Path]]:
+    """``(proposta, ficheiros)`` prontos para ``isoline_caixa.propor``.
+
+    ``figs``: o que ``figuras`` devolveu (as que faltarem ficam de fora; sem nenhuma, a proposta
+    é só a capa). ``n``: o número da entrega da série, para o ``id``. ``serie``: o nome da série
+    (por omissão ``situacao-<AAAAMMDD do primeiro dia>``; Task 6 passa o que já existe)."""
+    if forma not in textos.FORMAS:
+        raise ValueError(f"forma desconhecida: {forma}")
+    if agora.tzinfo is None:
+        agora = agora.replace(tzinfo=_UTC)
+    dias = textos._dias(evs)
+    serie = serie or "situacao-" + dias[0].replace("-", "")
+    ordem_r = escolha.ordem(list(resumo["fenomenos"].values()))
+    ordem_phens = [r["fenomeno"] for r in ordem_r]
+    por_id = {e["id"]: e for e in evs}
+    ev_de = {r["fenomeno"]: por_id.get(r["evento"])
+             or next((e for e in evs if e["phen"] == r["fenomeno"]), None) for r in ordem_r}
+    principal_ev = ev_de.get(resumo["principal"])
+    rp = resumo["fenomenos"][resumo["principal"]]
+    run = max(_run(e) for e in evs)
+
+    capa = _capa(evs, forma, oficiais, resumo, ordem_phens, principal_ev, dias)
+    slides: list[dict] = []
+    ficheiros: dict[str, Path] = {}
+
+    def mete(nome: str, chave: str, slide: dict) -> None:
+        ficheiros[nome] = Path(figs[chave])
+        slides.append({"titulo": slide.pop("titulo"), **slide, "figura": nome})
+
+    tendencia = "tendencia" in figs
+    sinoptico = "sinoptico" in figs and forma in ("completa", "atualizacao")
+    mapas = forma in ("completa", "atualizacao")
+    livres = MAX_IMAGENS - 1 - tendencia - sinoptico          # lugares para os mapas
+    if mapas:
+        for phen in [p for p in ordem_phens if f"prob_{p}" in figs][:max(livres, 0)]:
+            ev, r = ev_de[phen], resumo["fenomenos"][phen]
+            alt = (f"Mapa de {REGIONS[_regiao(ev)].name} com a probabilidade de {frases.CRITERIO[phen]}: "
+                   + (f"{frases.AREA[r['area']][0]} {_pc(r['numero'])} %, a área mais provável."
+                      if r["area"] in frases.AREA else "sem áreas em destaque."))
+            mete(f"prob_{phen}.png", f"prob_{phen}", {
+                "titulo": frases.TITULO_PROB[phen],
+                "subtitulo": f"{ens_label(phen, figures.ev_groups(ev))} · {fmt_days(ev['days'])}",
+                "recorte_topo": RECORTE_TOPO, "alt": _alt(alt)})
+    if tendencia:
+        em = textos._em(rp["area"]) if rp["area"] in frases.AREA else ""
+        mete("tendencia.png", "tendencia", {
+            "titulo": "Como a previsão evoluiu",
+            "subtitulo": f"Probabilidade {em}, previsão a previsão".replace("  ", " "),
+            "alt": _alt(f"Gráfico da probabilidade {em}, previsão a previsão, "
+                        f"{_pc(rp['numero'])} % na mais recente.".replace("  ", " "))})
+    if sinoptico:
+        preset = figures.synoptic_preset(principal_ev or {"phen": resumo["principal"]})
+        mete("sinoptico.png", "sinoptico", {
+            "titulo": "Porquê: a situação sinóptica",
+            "subtitulo": frases.SUBTITULO_SINOPTICO[preset],
+            "alt": _alt(f"Mapa da situação sinóptica que explica a previsão. "
+                        f"{frases.SUBTITULO_SINOPTICO[preset]}.")})
+
+    proposta = {
+        "versao": 1, "acao": "propor",
+        "id": f"forecast-avisos.{serie}.{run}.{forma}.{n}",
+        "origem": "forecast-avisos", "serie": serie, "categoria": "previsao",
+        "criada": _iso(agora), "valida_ate": _iso(valida_ate(evs, forma, agora)),
+        "renovacao": bool(renovacao), "capa": capa, "slides": slides, "texto": texto,
+        "registo": resumo,
+    }
+    return proposta, ficheiros
