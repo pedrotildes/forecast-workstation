@@ -127,25 +127,34 @@ def _dias(evs) -> list[str]:
     return sorted({d for e in evs for d in e.get("days", [])})
 
 
+def _confirmadas(ev: dict) -> list[str]:
+    return [c for c, a in (ev.get("areas") or {}).items()
+            if a.get("status") in ("laranja", "vermelho") and c in frases.AREA]
+
+
 def _mostradas(ev: dict, varios: bool) -> tuple[list[str], list[str]]:
-    """As áreas da lista: todas as confirmadas e as primeiras em vigilância (três com um só
-    fenómeno; com vários, as que faltam para três)."""
+    """As áreas da lista. Com um só fenómeno, todas as confirmadas e as três primeiras em
+    vigilância. Com vários, no máximo três linhas por bloco: as confirmadas primeiro, pela
+    probabilidade (a do vermelho num evento vermelho), e depois as em vigilância."""
     ar = ev.get("areas") or {}
-    conf = [c for c, a in ar.items() if a.get("status") in ("laranja", "vermelho")
-            and c in frases.AREA]
+    conf = _confirmadas(ev)
     vig = sorted((c for c, a in ar.items() if a.get("status") == "vigilancia"
                   and c in frases.AREA), key=lambda c: -(ar[c].get("p_o") or 0.0))
-    return conf, vig[:max(0, 3 - len(conf)) if varios else 3]
+    if not varios:
+        return conf, vig[:3]
+    chave = "p_r" if ev.get("level") == "vermelho" else "p_o"
+    conf = sorted(conf, key=lambda c: -(ar[c].get(chave) or 0.0))[:3]
+    return conf, vig[:3 - len(conf)]
 
 
 def onde(evs: list[dict]) -> str:
-    """«no Norte e Centro», «na Madeira», «no Norte e nos Açores»: as zonas das áreas
-    confirmadas e em vigilância que o texto lista."""
+    """«no Norte e Centro», «na Madeira», «no Norte e nos Açores»: as zonas de todas as áreas
+    confirmadas e das áreas em vigilância que o texto lista."""
     pares = _ordem(evs)
     nomes: list[str] = []
     for ev, _ in pares:
-        conf, vig = _mostradas(ev, len(pares) > 1)
-        for c in conf + vig:
+        _, vig = _mostradas(ev, len(pares) > 1)
+        for c in _confirmadas(ev) + vig:
             n = where({"areas": {c: ev["areas"][c]}}, statuses=_ESTADOS)
             if n and n not in nomes:
                 nomes.append(n)
@@ -239,16 +248,13 @@ def _mudou(ev: dict, r: dict, r0: dict) -> str:
     phen, partes = ev["phen"], []
     n0, n1 = r0.get("nivel") or "vigilancia", r["nivel"]
     if n1 != n0:
-        quem = _com_artigo(phen)
-        if _NIVEL[n1] > _NIVEL[n0]:
-            onde_ = [c for c in r.get("conf", []) if ev["areas"][c].get("status") == n1]
-            onde_ = onde_ or ([r["area"]] if r["area"] else [])
-            partes.append(f"{quem} {_verbo([phen], 'subiu', 'subiram')} para o nível {n1}"
-                          + (f" {_lista([_em(c) for c in onde_])}" if onde_ else ""))
-        elif n1 == "laranja":
-            partes.append(f"{quem} {_verbo([phen], 'desceu', 'desceram')} para o nível laranja")
+        if n1 == "vigilancia":
+            partes.append(f"a previsão já não confirma o nível laranja para {_com_artigo(phen)}")
         else:
-            partes.append(f"a previsão já não confirma o nível laranja para {quem}")
+            nesse = [c for c in r.get("conf", []) if ev["areas"][c].get("status") == n1]
+            nesse = nesse or ([r["area"]] if r["area"] in frases.AREA else [])
+            verbo = "subiu" if _NIVEL[n1] > _NIVEL[n0] else "desceu"
+            partes.append(f"a nossa previsão{_para_lista(nesse)} {verbo} para o nível {n1}")
     a0 = r0.get("area")
     if a0 in frases.AREA:
         chave = "p_r" if n0 == "vermelho" else "p_o"
@@ -256,8 +262,8 @@ def _mudou(ev: dict, r: dict, r0: dict) -> str:
         x = _pc(r0.get("numero"))
         if a0 in (ev.get("areas") or {}):
             y = _pc(ev["areas"][a0].get(chave))
-            partes.append(f"{qual} {_em(a0)} passou de {x} % para {y} %" if y != x else
-                          f"{qual} {_em(a0)} manteve-se em {x} %")
+            partes.append(f"{qual} {_em(a0)} passou de {x} % para {y} %" if abs(y - x) >= 5
+                          else f"{qual} {_em(a0)} manteve-se em {y} %")
         else:
             partes.append(f"{qual} {_em(a0)} desceu de {x} % para menos de {P_SAIDA} %")
     c0, c1 = r0.get("conf"), r.get("conf")
@@ -265,12 +271,18 @@ def _mudou(ev: dict, r: dict, r0: dict) -> str:
         novas = [_em(c) for c in c1 if c not in c0 and c in frases.AREA]
         saidas = [_em(c) for c in c0 if c not in c1 and c in frases.AREA]
         if novas:
-            partes.append(f"o nível {n1} passou a estar confirmado {_lista(novas)}")
+            partes.append(f"a nossa previsão passou a apontar para o nível {n1} {_lista(novas)}")
         if saidas:
-            partes.append(f"o nível {n1} deixou de estar confirmado {_lista(saidas)}")
+            partes.append(f"a nossa previsão deixou de apontar para o nível {n1} "
+                          f"{_lista(saidas)}")
     if r0.get("dias") and list(r0["dias"]) != list(r["dias"]):
         partes.append(f"o período previsto passou a ser {dias_extenso(r['dias'])}")
     return f"Desde a nossa última publicação, {_lista(partes)}." if partes else ""
+
+
+def _para_lista(codes: list[str]) -> str:
+    """« para a Guarda e Viseu» (vazio sem áreas)."""
+    return f" para {_lista([_para(c)[len('para '):] for c in codes])}" if codes else ""
 
 
 def _entrou(phen: str) -> str:
@@ -300,8 +312,9 @@ def _bloco(ev: dict, r: dict, varios: bool, ref: dict | None) -> dict:
 
 
 # ------------------------------------------------------------------------- IPMA e hashtags
-def _areas_ipma(phens: list[str], dias: list[str], oficiais) -> list[str]:
-    """As áreas dos avisos do IPMA da frase (os mesmos filtros e a mesma ordem)."""
+def _avisos_ipma(phens: list[str], dias: list[str], oficiais) -> list[tuple]:
+    """Os avisos do IPMA da frase (os mesmos filtros e a mesma ordem que ``frase_ipma``), como
+    ``(tipo, nível, área)``."""
     tipos = list(dict.fromkeys(IPMA_TYPE[p] for p in phens))
     d0, d1 = ((dt.date.fromisoformat(min(dias)), dt.date.fromisoformat(max(dias))) if dias
               else (None, None))
@@ -315,8 +328,30 @@ def _areas_ipma(phens: list[str], dias: list[str], oficiais) -> list[str]:
         if d0 is not None and ((ini and ini.date() > d1) or (fim and fim.date() < d0)):
             continue
         itens.append((tipos.index(w["type"]), -escolha._GRAU_IPMA[w["level"]],
-                      fim or dt.datetime.max, pos.get(w["area"], len(pos)), w["area"]))
-    return list(dict.fromkeys(x[-1] for x in sorted(itens)))
+                      fim or dt.datetime.max, pos.get(w["area"], len(pos)), w["area"],
+                      w["type"], w["level"]))
+    return [(x[5], x[6], x[4]) for x in sorted(itens)]
+
+
+def _areas_ipma(phens: list[str], dias: list[str], oficiais) -> list[str]:
+    return list(dict.fromkeys(a for _, _, a in _avisos_ipma(phens, dias, oficiais)))
+
+
+def _ipma_compacta(phens: list[str], dias: list[str], oficiais) -> str:
+    """A frase do IPMA em poucas palavras, para um texto que não cabe de outra maneira: por
+    tipo, o nível mais alto e em quantas áreas («aviso laranja de vento em 12 áreas»)."""
+    por_tipo: dict[str, dict[str, set]] = {}
+    for tipo, nivel, area in _avisos_ipma(phens, dias, oficiais):
+        por_tipo.setdefault(tipo, {}).setdefault(nivel, set()).add(area)
+    if not por_tipo:
+        return escolha.frase_ipma(phens, dias, oficiais, False)
+    partes = []
+    for tipo, niveis in por_tipo.items():
+        topo = max(niveis, key=_GRAU_IPMA.__getitem__)
+        n = len(niveis[topo])
+        partes.append(f"aviso {_NOME_IPMA[topo]} de {tipo.lower()} em {n} "
+                      f"{'área' if n == 1 else 'áreas'}")
+    return f"O IPMA tem {_lista(partes)}."
 
 
 def _hashtags(phens: list[str], codes: list[str], dias: list[str], oficiais) -> str:
@@ -344,6 +379,7 @@ def _completa(pares, dias: list[str], oficiais, ref: dict | None, atualizacao: b
                     f"{_lista([_com_artigo(p) for p in saidos])} "
                     f"{_verbo(saidos, 'saiu', 'saíram')} da previsão.")
     ipma = escolha.frase_ipma(phens, dias, oficiais, False)
+    compacta = _ipma_compacta(phens, dias, oficiais)
     tags = _hashtags(phens, [c for b in blocos for c in b["areas"]], dias, oficiais)
 
     def montar(cortes: set) -> str:
@@ -360,7 +396,7 @@ def _completa(pares, dias: list[str], oficiais, ref: dict | None, atualizacao: b
                              if b[k] and (p, k) not in cortes)
             if frase:
                 pars.append(frase)
-        pars.append(ipma)
+        pars.append(compacta if (principal, "ipma") in cortes else ipma)
         pars += [b["nota"] for b in blocos if b["nota"] and (b["phen"], "nota") not in cortes
                  and (b["phen"], "bloco") not in cortes]
         return "\n\n".join(pars + [FECHO, tags])
@@ -369,10 +405,12 @@ def _completa(pares, dias: list[str], oficiais, ref: dict | None, atualizacao: b
     # grave: primeiro os valores, depois os modelos, depois as áreas em vigilância. Se ainda não
     # couber (uma situação muito grande, com muitos avisos do IPMA), saem a seguir a evolução e
     # a nota dos secundários, a frase do mecanismo, os blocos secundários inteiros e a nota do
-    # principal. O bloco do principal, a frase do IPMA e o fecho ficam sempre inteiros.
+    # principal; por fim, a frase do IPMA passa à forma compacta. O bloco do principal e o fecho
+    # ficam sempre inteiros. Se nem assim couber, ``texto`` levanta ValueError.
     sec = [b["phen"] for b in blocos[1:]][::-1]
     passos = ([(p, k) for k in ("valores", "modelos", "vig", "evol", "nota") for p in sec]
-              + [(principal, "mecanismo")] + [(p, "bloco") for p in sec] + [(principal, "nota")])
+              + [(principal, "mecanismo")] + [(p, "bloco") for p in sec]
+              + [(principal, "nota"), (principal, "ipma")])
     cortes: set = set()
     t = montar(cortes)
     for passo in passos:
@@ -409,9 +447,11 @@ def _cancelamento(pares, dias: list[str], oficiais, ref: dict | None) -> str:
             "não mostra o nível laranja."]
     if frases_:
         pars.append(" ".join(frases_))
-    pars += [escolha.frase_ipma(phens, dias, oficiais, False), FECHO,
-             _hashtags(phens, codes, dias, oficiais)]
-    return "\n\n".join(pars)
+    fim = [FECHO, _hashtags(phens, codes, dias, oficiais)]
+    t = "\n\n".join(pars + [escolha.frase_ipma(phens, dias, oficiais, False)] + fim)
+    if len(t) > LIMITE:
+        t = "\n\n".join(pars + [_ipma_compacta(phens, dias, oficiais)] + fim)
+    return t
 
 
 # ------------------------------------------------------------------------- verificação
@@ -475,6 +515,8 @@ def _como_correu(phen: str, ev: dict | None, pubs: list[tuple[dt.datetime, dict]
     else:
         r = escolha.resumo_fenomeno(ev, [])
         code, n, crit, dias, t0 = r["area"], None, "laranja", list(ev["days"]), None
+    if not dias or any(not isinstance((verif or {}).get(d), dict) for d in dias):
+        raise ValueError("verificação incompleta")   # sem o registo do dia não há veredicto
     if code not in frases.AREA:
         return " ".join(partes), None
     em = _em(code)
@@ -509,9 +551,21 @@ def _como_correu(phen: str, ev: dict | None, pubs: list[tuple[dt.datetime, dict]
     return " ".join(partes), code
 
 
+def _forma_publicada(entrada: dict) -> str:
+    """A forma de uma entrada de ``publicadas.json``, tirada do id
+    ``forecast-avisos.{serie}.{run}.{forma}.{n}``; um id de outro formato (uma publicação
+    registada à mão) conta como completa."""
+    partes = str(entrada.get("id") or "").split(".")
+    if len(partes) >= 5 and partes[0] == "forecast-avisos" and partes[-2] in FORMAS:
+        return partes[-2]
+    return "completa"
+
+
 def _verificacao(pares, dias: list[str], oficiais, publicadas, verif, avisos) -> str:
     entradas = []
     for p in publicadas or []:
+        if _forma_publicada(p) not in ("completa", "atualizacao"):
+            continue
         t = _instante(p.get("quando", ""))
         fen = ((p.get("registo") or {}).get("fenomenos") or {})
         if t is not None and isinstance(fen, dict):
@@ -558,10 +612,14 @@ def texto(evs: list[dict], forma: str, oficiais: list[dict], ref: dict | None = 
     pares = _ordem(evs, oficiais)
     dias = _dias(evs)              # todos os dias da situação, mesmo os de um evento repetido
     if forma == "verificacao":
-        return _verificacao(pares, dias, oficiais, publicadas, verif, avisos)
-    if not pares:
+        t = _verificacao(pares, dias, oficiais, publicadas, verif, avisos)
+    elif not pares:
         raise ValueError("uma situação sem eventos")
-    if forma == "cancelamento":
-        return _cancelamento(pares, dias, oficiais, ref)
-    atualizacao = forma == "atualizacao"
-    return _completa(pares, dias, oficiais, ref if atualizacao else None, atualizacao)
+    elif forma == "cancelamento":
+        t = _cancelamento(pares, dias, oficiais, ref)
+    else:
+        atualizacao = forma == "atualizacao"
+        t = _completa(pares, dias, oficiais, ref if atualizacao else None, atualizacao)
+    if len(t) > LIMITE:                       # nunca um texto que o publicador recusaria
+        raise ValueError(f"texto com {len(t)} caracteres depois de encurtado")
+    return t

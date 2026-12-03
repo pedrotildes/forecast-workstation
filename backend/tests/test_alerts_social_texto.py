@@ -5,7 +5,7 @@ import re
 import pytest
 
 from alerts_social_helpers import codigo, dia, evento, fixture
-from app.alerts import criteria
+from app.alerts import areas, criteria
 from app.alerts.social import escolha, frases, texto
 
 IPMA_3DEZ = ("O IPMA tem aviso amarelo de nevoeiro em Bragança e na Guarda até sexta-feira às "
@@ -115,7 +115,7 @@ def _grande(extremo=False):
         _det(ev, top, perto=("ecmwf",), longe=("gfs", "icon_eu"))
         ev["areas"][codigo(top)]["prev_p_o"] = 0.2
         out.append(ev)
-    tipos = [("Vento", ["AVR", "BRG", "CBR", "PTO", "VCT", "VIS", "GDA"])]
+    tipos = [("Vento", ["AVR", "BRG", "CBR", "LRA", "PTO", "VCT", "VIS", "GDA"])]
     if extremo:
         tipos = [("Vento", ["AVR", "BRG", "CBR", "LRA", "LSB", "PTO", "VCT", "VIS", "GDA"]),
                  ("Precipitação", ["BRG", "PTO", "VCT", "VRL", "AVR"]),
@@ -365,6 +365,123 @@ def test_encurta_caso_extremo(monkeypatch):
     _regras(t)
 
 
+def _temporal_largo():
+    """Um temporal largo: vento laranja nos 18 distritos, chuva em 10, mar em 7, com os avisos
+    do IPMA desses três tipos (cenário da revisão)."""
+    d = list(areas.DISTRICTS)
+    costa = ["VCT", "PTO", "AVR", "LRA", "LSB", "STB", "FAR"]
+    vento = evento("vento", [dia(7), dia(8)], {c: 0.95 - 0.02 * i for i, c in enumerate(d)},
+                   "laranja")
+    _valores(vento, "Aveiro", 80, 100, 125)
+    _det(vento, "Aveiro", perto=("ecmwf", "aifs"), longe=("gfs", "icon_eu"))
+    chuva = evento("chuva", [dia(7)], {c: 0.9 - 0.02 * i for i, c in enumerate(d[:10])},
+                   "laranja")
+    mar = evento("mar", [dia(7), dia(8)], {c: 0.85 - 0.02 * i for i, c in enumerate(costa)},
+                 "laranja")
+    avisos = []
+    for tipo, cods in (("Vento", d), ("Precipitação", d[:10]), ("Agitação Marítima", costa)):
+        for j, c in enumerate(cods):
+            avisos.append(_aviso(c, tipo, "orange" if j % 3 else "yellow", "2026-12-07T00:00:00",
+                                 f"2026-12-0{7 + j % 2}T{12 + 3 * (j % 3):02d}:00:00"))
+    return [vento, chuva, mar], avisos
+
+
+def _publicador(monkeypatch):
+    from pathlib import Path
+    monkeypatch.syspath_prepend(str(Path.home() / "Projetos" / "Isoline" / "publicador"))
+    try:
+        from publicador import proposta
+    except ImportError:
+        return None
+    return proposta
+
+
+def test_temporal_largo_cabe(monkeypatch):
+    evs, avisos = _temporal_largo()
+    t = texto.texto(evs, "completa", avisos)
+    assert len(t) <= 2200
+    _regras(t)
+    proposta = _publicador(monkeypatch)
+    if proposta is not None:
+        assert proposta.validar_texto(t, "previsao") is None
+    # cada bloco tem no máximo 3 linhas, as confirmadas primeiro, pela probabilidade
+    for cab in ("💨 Vento forte", "🌧️ Chuva forte", "🌊 Agitação marítima"):
+        if f"\n{cab}\n" in t:
+            bloco = t.split(f"\n{cab}\n", 1)[1].split("\n\n", 1)[0]
+            assert bloco.count("\n• ") <= 3
+    assert "\n💨 Vento forte\n" in t
+    assert "• Viana do Castelo 95 %\n• Braga 93 %\n• Porto 91 %" in t
+    # o título diz onde estão todas as áreas confirmadas, não só as três da lista
+    assert t.split("\n")[0].startswith(
+        "🌀 Vento forte, chuva forte e agitação marítima no Norte, Centro e Sul · ")
+
+
+def test_tres_linhas_por_bloco_com_varios_fenomenos():
+    vento = evento("vento", [dia(7)], {"Porto": 0.7, "Braga": 0.9, "Aveiro": 0.8, "Faro": 0.75},
+                   "laranja")
+    chuva = evento("chuva", [dia(7)], {"Porto": 0.6, "Braga": 0.5}, "laranja")
+    chuva["areas"][codigo("Braga")].update(status="vigilancia", conf_days=[])
+    t = texto.texto([vento, chuva], "completa", [])
+    assert "Probabilidade de haver rajadas" in t
+    assert ("• Braga 90 %\n• Aveiro 80 %\n• Faro 75 %\n\n") in t
+    assert "• Porto 70 %" not in t
+    assert "• Porto 60 %\n• Braga 50 %" in t
+    so_vento = texto.texto([vento], "completa", [])       # com um só fenómeno, todas
+    assert "• Porto 70 %" in so_vento and "• Faro 75 %" in so_vento
+
+
+def _sem_ipma_completo(t, evs, avisos):
+    return escolha.frase_ipma([e["phen"] for e in evs], texto._dias(evs), avisos, False) not in t
+
+
+def test_ipma_compacto_so_no_fim(monkeypatch):
+    # nos textos que cabem, a frase do IPMA vai sempre inteira
+    for nome, (evs, of) in _cenarios().items():
+        t = texto.texto(evs, "completa", of)
+        assert not _sem_ipma_completo(t, evs, of), nome
+    evs, avisos = _grande(extremo=True)
+    compacta = ("O IPMA tem aviso laranja de vento em 5 áreas, aviso laranja de precipitação em 3 "
+                "áreas, aviso laranja de agitação marítima em 3 áreas, aviso laranja de neve em 3 "
+                "áreas e aviso laranja de trovoada em 2 áreas.")
+    monkeypatch.setattr(texto, "LIMITE", 10 ** 6)
+    cheio = texto.texto(evs, "completa", avisos)
+    principal = _bloco_principal(cheio)
+    usada = 0
+    for lim in range(len(cheio), 0, -20):
+        monkeypatch.setattr(texto, "LIMITE", lim)
+        try:
+            t = texto.texto(evs, "completa", avisos)
+        except ValueError:
+            break
+        assert len(t) <= lim
+        if _sem_ipma_completo(t, evs, avisos):
+            usada += 1
+            assert compacta in t
+            # só depois de todos os outros cortes
+            assert frases.MECANISMO["vento"] not in t
+            assert "\n🌧️ Chuva forte\n" not in t and "\n☔ Chuva intensa\n" not in t
+            assert principal in t
+    assert usada
+    um = evento("vento", [dia(7)], {"MCN": 0.7}, "laranja")
+    aviso = [_aviso("MCN", "Vento", "yellow", "2026-12-07T00:00:00", "2026-12-07T18:00:00")]
+    monkeypatch.setattr(texto, "LIMITE", 10 ** 6)
+    curto = (texto.texto([um], "completa", aviso)
+             .replace(frases.MECANISMO["vento"] + "\n\n", "")
+             .replace(escolha.frase_ipma(["vento"], [dia(7)], aviso, False),
+                      "O IPMA tem aviso amarelo de vento em 1 área."))
+    monkeypatch.setattr(texto, "LIMITE", len(curto))
+    assert texto.texto([um], "completa", aviso) == curto
+
+
+def test_impossivel_levanta(monkeypatch):
+    ev, of = _3dez()
+    monkeypatch.setattr(texto, "LIMITE", 300)
+    with pytest.raises(ValueError, match="texto com [0-9]+ caracteres depois de encurtado"):
+        texto.texto([ev], "completa", of)
+    with pytest.raises(ValueError, match="depois de encurtado"):
+        texto.texto([_cancelado(ev)], "cancelamento", of)
+
+
 def test_madeira():
     ev = _valores(evento("vento", [dia(7)], {"MCN": 0.7}, "laranja"), "Madeira — Costa Norte",
                   80, 100, 125)
@@ -426,9 +543,33 @@ def test_atualizacao_nivel_e_dias():
     novo = evento("vento", [dia(7), dia(8)], {"Faro": 0.95}, "vermelho")
     novo["areas"][codigo("Faro")]["p_r"] = 0.55
     t = texto.texto([novo], "atualizacao", [], ref=ref)
-    assert "o vento forte subiu para o nível vermelho em Faro" in t
+    assert "a nossa previsão para Faro subiu para o nível vermelho" in t
+    assert "o vento forte subiu" not in t
     assert "o período previsto passou a ser de segunda-feira, 7, a terça-feira, 8 de dezembro" in t
     assert "a probabilidade em Faro passou de 70 % para 95 %" in t
+    _regras(t)
+
+
+def test_atualizacao_cinco_pontos():
+    ev, of = _3dez()
+    ref = escolha.resumo_situacao([ev], of)
+    novo = copy.deepcopy(ev)
+    novo["areas"]["GDA"]["p_o"] = 0.66
+    t = texto.texto([novo], "atualizacao", of, ref=ref)
+    assert "Desde a nossa última publicação, a probabilidade na Guarda manteve-se em 66 %." in t
+    novo["areas"]["GDA"]["p_o"] = 0.69
+    assert "a probabilidade na Guarda passou de 64 % para 69 %" in \
+        texto.texto([novo], "atualizacao", of, ref=ref)
+
+
+def test_atualizacao_area_nova_confirmada():
+    ev = evento("vento", [dia(7)], {"Porto": 0.8, "Braga": 0.5}, "laranja")
+    ev["areas"][codigo("Braga")].update(status="vigilancia", conf_days=[])
+    ref = escolha.resumo_situacao([ev], [])
+    novo = evento("vento", [dia(7)], {"Porto": 0.8, "Braga": 0.7}, "laranja")
+    t = texto.texto([novo], "atualizacao", [], ref=ref)
+    assert "a nossa previsão passou a apontar para o nível laranja em Braga" in t
+    assert "confirmado" not in t
     _regras(t)
 
 
@@ -506,6 +647,43 @@ def test_verificacao_laranja_com_antecedencia_e_observado():
     _regras(t)
     sem = texto.texto([ev], "verificacao", [], publicadas=pub, verif=verif, avisos={})
     assert "O IPMA chegou ao laranja na Guarda." in sem
+
+
+def test_verificacao_sem_dados_levanta():
+    ev, of = _3dez()
+    pub = _publicadas([ev], of)
+    for verif in (None, {}, {"2026-12-04": {"types": {}}}):
+        with pytest.raises(ValueError, match="verificação incompleta"):
+            texto.texto([ev], "verificacao", [], publicadas=pub, verif=verif, avisos={})
+    # um dia com registo mas sem linha para a área quer dizer «sem aviso»
+    t = texto.texto([ev], "verificacao", [], publicadas=pub,
+                    verif={"2026-12-03": {"types": {}}}, avisos={})
+    assert "O IPMA não teve avisos de nevoeiro na Guarda." in t
+
+
+def test_verificacao_so_cita_completas_e_atualizacoes():
+    ev, of = _3dez()
+    reg = escolha.resumo_situacao([ev], of)
+    baixa = copy.deepcopy(reg)
+    baixa["fenomenos"]["nevoeiro"]["numero"] = 0.1
+    alta = copy.deepcopy(reg)
+    alta["fenomenos"]["nevoeiro"]["numero"] = 0.82
+    serie = "forecast-avisos.situacao-20261203"
+    pub = [{"id": f"{serie}.2026120300.completa.1", "quando": "2026-12-03T08:41:00Z",
+            "registo": reg},
+           {"id": f"{serie}.2026120312.atualizacao.2", "quando": "2026-12-03T20:41:00Z",
+            "registo": alta},
+           {"id": f"{serie}.2026120400.cancelamento.3", "quando": "2026-12-04T08:41:00Z",
+            "registo": baixa},
+           {"id": f"{serie}.2026120500.verificacao.4", "quando": "2026-12-05T08:41:00Z",
+            "registo": baixa}]
+    t = texto.texto([ev], "verificacao", [], publicadas=pub, verif=_verif([ev]), avisos={})
+    assert ("A 3 de dezembro às 8h41 publicámos 64 % para a Guarda; na última publicação, a 3 de "
+            "dezembro às 20h41, 82 %.") in t
+    assert "10 %" not in t
+    manual = [{"id": "manual-3dez", "quando": "2026-12-03T08:41:00Z", "registo": reg}]
+    t = texto.texto([ev], "verificacao", [], publicadas=manual, verif=_verif([ev]), avisos={})
+    assert "A 3 de dezembro às 8h41 publicámos 64 % para a Guarda." in t
 
 
 @pytest.mark.parametrize("numero, ipma, frase", [
