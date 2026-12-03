@@ -512,8 +512,8 @@ def _como_correu(phen: str, ev: dict | None, pubs: list[tuple[dt.datetime, dict]
         code, n = r1.get("area"), r1.get("numero")
         crit = "vermelho" if r1.get("nivel") == "vermelho" else "laranja"
 
-        def nv(r):
-            return " (nível vermelho)" if r.get("nivel") == "vermelho" else ""
+        def nv(r):      # o número de um evento vermelho é a probabilidade do nível vermelho
+            return " de probabilidade do nível vermelho" if r.get("nivel") == "vermelho" else ""
 
         l0 = _lisboa(t0)
         s = (f"A {_data(l0)} às {escolha._hora(l0)} publicámos {_pc(r0.get('numero'))} %"

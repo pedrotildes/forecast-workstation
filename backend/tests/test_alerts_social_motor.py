@@ -168,6 +168,19 @@ def test_atualizacao_so_com_15_pontos(amb):
     assert _passo(amb, _st([ev12], of), agora=tarde) == []
 
 
+def test_areas_que_trocam_de_lugar_nao_atualizam(amb):
+    """I3: as mesmas áreas confirmadas, agora por outra ordem de probabilidade: nada."""
+    ev = evento("vento", [dia(7)], {"Guarda": 0.70, "Viseu": 0.66}, "laranja", eid="vento-2")
+    ev["last_run"] = "2026-12-05T00:00:00"
+    [pid] = _passo(amb, _st([ev]), agora=dt.datetime(2026, 12, 5, 8, 30, tzinfo=UTC))
+    _publica(amb, pid, "2026-12-05T09:00:00Z")
+    ev2 = copy.deepcopy(ev)
+    ev2["last_run"] = "2026-12-05T12:00:00"
+    ev2["areas"] = {"VIS": dict(ev["areas"]["VIS"], p_o=0.71),
+                    "GDA": dict(ev["areas"]["GDA"], p_o=0.69)}
+    assert _passo(amb, _st([ev2]), agora=dt.datetime(2026, 12, 5, 20, 30, tzinfo=UTC)) == []
+
+
 def test_recusada_nao_volta_sem_mudanca(amb):
     """Sem publicação: o Pedro recusou (ou deixou expirar); o mesmo estado não dá nada novo."""
     ev, of = _3dez()
@@ -264,6 +277,14 @@ def test_cancelamento_com_publicacao(amb):
                                  "dezembro já não mostra o nível laranja.")
     assert p["capa"]["linhas"] and p["capa"]["numero"] is None
     assert [s["figura"] for s in p["slides"]] == ["tendencia.png"]
+    # M1: a tendência e o registo dizem o número da run mais recente (abaixo de 20 %), não o
+    # último confirmado (64 %), como o texto
+    assert p["slides"][0]["alt"] == ("Gráfico da probabilidade na Guarda, previsão a previsão, "
+                                     "menos de 20 % na mais recente.")
+    assert "desceu de 64 % para menos de 20 %" in p["texto"]
+    assert p["registo"]["fenomenos"]["nevoeiro"]["numero"] is None
+    assert _registo()["situacoes"][SERIE]["entregas"][-1]["resumo"]["fenomenos"]["nevoeiro"][
+        "numero"] is None
     assert amb.figuras[-1]["so_tendencia"] is True
     assert _registo()["situacoes"][SERIE]["cancelamento"] is True
     assert _passo(amb, _st([_cancelado(ev)], of), agora=tarde) == []

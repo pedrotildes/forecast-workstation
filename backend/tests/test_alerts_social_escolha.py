@@ -66,6 +66,20 @@ def test_numero_arredondado():
     assert escolha.resumo_fenomeno(ev, [])["numero"] == 0.12
 
 
+def test_cancelado_sem_numero():
+    """M1: um evento cancelado já não tem número na run mais recente (ficou abaixo do que a
+    previsão mostra): o resumo da run mais recente não repete o último número confirmado."""
+    ev = evento("vento", [dia(7)], {"Guarda": 0.9}, "laranja", status="cancelado")
+    outro = evento("chuva", [dia(7)], {"Guarda": 0.5}, "laranja", status="terminado")
+    s = escolha.resumo_situacao([outro, ev], [])
+    u = escolha.na_ultima_run(s, [outro, ev])
+    assert u["fenomenos"]["vento"]["numero"] is None
+    assert u["fenomenos"]["vento"]["area"] == codigo("Guarda")
+    assert u["fenomenos"]["chuva"]["numero"] == 0.5          # terminado: o último número vale
+    assert list(u["fenomenos"]) == ["vento", "chuva"] and u["principal"] == "vento"
+    assert s["fenomenos"]["vento"]["numero"] == 0.9          # sem mexer no original
+
+
 # ------------------------------------------------------------------------- principal
 def test_principal_e_o_mais_grave():
     evs = [evento("vento", [dia(7)], {"Guarda": 0.70}, "laranja"),
@@ -133,6 +147,38 @@ def test_mudancas_entrou_saiu():
     m = escolha.mudancas(cur, ref, 0.15)
     assert [(p, t) for p, t, _ in m] == [("chuva", "saiu")]
     assert escolha.mudancas(ref, ref, 0.05) == []
+
+
+def test_mudancas_areas_como_conjunto():
+    """I3: as mesmas áreas confirmadas por outra ordem não são uma mudança."""
+    ref = _sit(_resumo("vento", 0.7, "laranja", conf=["GDA", "VIS"]))
+    cur = _sit(_resumo("vento", 0.7, "laranja", conf=["VIS", "GDA"]))
+    assert escolha.mudancas(ref, cur, 0.15) == []
+    assert escolha.mudancas(ref, cur, 0.05) == []
+    m = escolha.mudancas(ref, _sit(_resumo("vento", 0.7, "laranja", conf=["VIS"])), 0.15)
+    assert [(p, t) for p, t, _ in m] == [("vento", "areas")]
+
+
+def test_resumo_conf_ordenadas():
+    """I3: o registo guarda as áreas confirmadas por uma ordem fixa (a das áreas)."""
+    a = evento("vento", [dia(7)], {"Viseu": 0.71, "Guarda": 0.69, "Porto": 0.8}, "laranja")
+    b = evento("vento", [dia(7)], {"Guarda": 0.69, "Porto": 0.8, "Viseu": 0.71}, "laranja")
+    ra, rb = escolha.resumo_fenomeno(a, []), escolha.resumo_fenomeno(b, [])
+    assert ra["conf"] == rb["conf"] == ["PTO", "VIS", "GDA"]
+
+
+def test_dois_eventos_do_mesmo_fenomeno_fica_o_mais_grave():
+    """I4: com dois eventos do mesmo fenómeno, o resumo (capa, registo) é o do mais grave, como
+    no texto, seja qual for a ordem dos eventos."""
+    a = evento("vento", [dia(3)], {"Porto": 0.3}, "laranja", eid="vento-a")
+    b = evento("vento", [dia(5)], {"Faro": 0.85}, "laranja", eid="vento-b")
+    for evs in ([a, b], [b, a]):
+        r = escolha.resumo_situacao(evs, [])["fenomenos"]["vento"]
+        assert (r["evento"], r["area"], r["numero"]) == ("vento-b", "FAR", 0.85)
+    v = evento("vento", [dia(5)], {"Porto": 0.9}, "vermelho", eid="vento-v")
+    v["areas"]["PTO"]["p_r"] = 0.2
+    for evs in ([v, b], [b, v]):
+        assert escolha.resumo_situacao(evs, [])["fenomenos"]["vento"]["evento"] == "vento-v"
 
 
 # ------------------------------------------------------------------------- frase do IPMA
@@ -233,10 +279,28 @@ def test_tabelas_por_fenomeno():
     assert set(frases.SUBTITULO_SINOPTICO) == {"sfc_precip", "cape", "t850", "clouds"}
 
 
+def test_criterio_vermelho():
+    """C2: o critério do nível vermelho por extenso, com os limiares de criteria.py."""
+    V = frases.CRITERIO_VERMELHO
+    assert set(V) == set(criteria.PHENOMENA)
+    assert V["vento"] == "haver rajadas de mais de 130 km/h"
+    assert criteria.GUST["vermelho"] == criteria.GUST_AZORES["vermelho"] == 130.5
+    assert V["chuva"] == "chover mais de 60 mm em 6 horas" and criteria.RAIN6["vermelho"] == 60.5
+    assert V["chuva1h"] == "chover mais de 40 mm numa hora" and criteria.RAIN1["vermelho"] == 40.5
+    assert V["mar"] == "as ondas chegarem aos 7 metros ou mais (9 metros nos Açores)"
+    assert (criteria.WAVES["vermelho"], criteria.WAVES_AZORES["vermelho"]) == (7.0, 9.0)
+    assert V["neve"].startswith("a neve acumulada em 24 horas passar de 15 cm abaixo dos 1000 m")
+    assert criteria.SNOW_BANDS[0][2]["vermelho"] == 15.5
+    assert V["nevoeiro"] == "o nevoeiro durar 96 horas seguidas" and criteria.FOG["vermelho"] == 96
+    for p in V:
+        assert V[p] != frases.CRITERIO[p]
+
+
 def test_textos_proprios_sem_aviso_nem_alerta():
     import re
     textos = []
-    for t in (frases.MECANISMO, frases.CRITERIO, frases.TITULO_PROB, frases.NOTA):
+    for t in (frases.MECANISMO, frases.CRITERIO, frases.CRITERIO_VERMELHO, frases.TITULO_PROB,
+              frases.NOTA):
         textos += list(t.values())
     textos += list(frases.SUBTITULO_SINOPTICO.values())
     for s in textos:

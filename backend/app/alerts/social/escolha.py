@@ -69,12 +69,18 @@ def frase_ipma(fenomenos: list[str], dias: list[str], oficiais, curta: bool) -> 
 
 
 # ------------------------------------------------------------------------- resumo
+def _posicoes() -> dict[str, int]:
+    return {c: i for i, c in enumerate(areas.names())}
+
+
 def resumo_fenomeno(ev: dict, oficiais: list[dict]) -> dict:
     """O que de um evento vai para a capa e para o registo: a área principal e o número."""
     nivel = ev.get("level") or "vigilancia"
     vermelho = nivel == "vermelho"
     chave = "p_r" if vermelho else "p_o"
-    conf = [c for c, a in ev["areas"].items() if a.get("status") in ("laranja", "vermelho")]
+    pos = _posicoes()
+    conf = sorted((c for c, a in ev["areas"].items() if a.get("status") in ("laranja", "vermelho")),
+                  key=lambda c: (pos.get(c, len(pos)), c))     # ordem fixa: a das áreas
     pool = conf or list(ev["areas"])
     area = max(pool, key=lambda c: ev["areas"][c].get(chave) or 0.0) if pool else ""
     numero = round(float(ev["areas"][area].get(chave) or 0.0), 2) if area else 0.0
@@ -86,14 +92,26 @@ def resumo_fenomeno(ev: dict, oficiais: list[dict]) -> dict:
 
 def ordem(resumos: list[dict]) -> list[dict]:
     """Do mais grave ao menos grave: primeiro o nível, depois o número."""
-    return sorted(resumos, key=lambda r: (-_GRAVIDADE[r["nivel"]], -r["numero"]))
+    return sorted(resumos, key=lambda r: (-_GRAVIDADE[r["nivel"]], -(r["numero"] or 0.0)))
 
 
 def resumo_situacao(evs: list[dict], oficiais) -> dict:
-    """``{"principal": fenómeno mais grave, "fenomenos": {fenómeno: resumo}}``."""
-    rs = [resumo_fenomeno(e, oficiais) for e in evs]
-    return {"principal": ordem(rs)[0]["fenomeno"] if rs else None,
-            "fenomenos": {r["fenomeno"]: r for r in rs}}
+    """``{"principal": fenómeno mais grave, "fenomenos": {fenómeno: resumo}}``. Com dois eventos
+    do mesmo fenómeno fica o mais grave (a mesma ordem que o texto)."""
+    fen: dict[str, dict] = {}
+    for r in ordem([resumo_fenomeno(e, oficiais) for e in evs]):
+        fen.setdefault(r["fenomeno"], r)
+    return {"principal": next(iter(fen), None), "fenomenos": fen}
+
+
+def na_ultima_run(resumo: dict, evs: list[dict]) -> dict:
+    """O resumo com os números da run mais recente: o de um evento cancelado já não se conhece
+    (ficou abaixo do que a previsão mostra), por isso passa a None em vez de repetir o último
+    número confirmado. A ordem dos fenómenos fica a mesma."""
+    cancelados = {e.get("id") for e in evs if e.get("status") == "cancelado"}
+    fen = {p: (dict(r, numero=None) if r.get("evento") in cancelados else r)
+           for p, r in (resumo.get("fenomenos") or {}).items()}
+    return dict(resumo, fenomenos=fen)
 
 
 # ------------------------------------------------------------------------- mudanças
@@ -114,9 +132,12 @@ def mudancas(ref: dict, cur: dict, limiar: float) -> list[tuple[str, str, object
         if phen not in a:
             continue
         r0, r1 = a[phen], b[phen]
-        for tipo, campo in (("nivel", "nivel"), ("areas", "conf"), ("dias", "dias")):
-            if r0.get(campo) != r1.get(campo):
-                out.append((phen, tipo, r1.get(campo)))
+        if r0.get("nivel") != r1.get("nivel"):
+            out.append((phen, "nivel", r1.get("nivel")))
+        if set(r0.get("conf") or []) != set(r1.get("conf") or []):    # a ordem não conta
+            out.append((phen, "areas", r1.get("conf")))
+        if r0.get("dias") != r1.get("dias"):
+            out.append((phen, "dias", r1.get("dias")))
         if abs(r1["numero"] - r0["numero"]) >= limiar - _EPS:
             out.append((phen, "numero", r1["numero"]))
         if limiar < LIMIAR_NOVA - _EPS:

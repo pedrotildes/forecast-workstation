@@ -40,6 +40,17 @@ def _regiao(ev: dict) -> str:
     return max(_REGIOES, key=lambda r: (cont[r], -_REGIOES.index(r)))
 
 
+def _mais_provavel(ev: dict) -> tuple[str, float]:
+    """A área com maior probabilidade de chegar ao laranja (das confirmadas, se as houver) e
+    essa probabilidade: o que o mapa de probabilidade mostra."""
+    ar = ev.get("areas") or {}
+    pool = [c for c, a in ar.items() if a.get("status") in ("laranja", "vermelho")] or list(ar)
+    if not pool:
+        return "", 0.0
+    code = max(pool, key=lambda c: ar[c].get("p_o") or 0.0)
+    return code, float(ar[code].get("p_o") or 0.0)
+
+
 def _run(ev: dict) -> str:
     return dt.datetime.fromisoformat(ev["last_run"]).strftime("%Y%m%d%H")
 
@@ -141,6 +152,32 @@ def _onde_legenda(code: str) -> str:
     return frases.AREA[code][1]
 
 
+_GRAU = {"vigilancia": 0, "laranja": 1, "vermelho": 2}
+
+
+def _grau(r: dict) -> int | None:
+    """O nível de um resumo (vigilância 0, laranja 1, vermelho 2); sem ``nivel``, só a ``cor``
+    diz se é vermelho (None: não se sabe)."""
+    if r.get("nivel") in _GRAU:
+        return _GRAU[r["nivel"]]
+    return 2 if r.get("cor") == "vermelho" else None
+
+
+def _baixou(r0: dict, r1: dict) -> bool:
+    """A previsão baixou de ``r0`` (publicado) para ``r1``, comparando o que é comparável: com
+    níveis diferentes, desceu de nível (um nível mais alto nunca «baixou», mesmo com um número
+    menor, que é de outro critério); com o mesmo nível (ou a mesma cor), o número desceu."""
+    g0, g1 = _grau(r0), _grau(r1)
+    if g0 is not None and g1 is not None and g0 != g1:
+        return g1 < g0
+    c0 = r0.get("cor") or "laranja"
+    if c0 != r1.get("cor"):
+        return r1.get("cor") != "vermelho"
+    if r0.get("numero") is None or r1.get("numero") is None:
+        return False
+    return _pc(r1["numero"]) < _pc(r0["numero"])
+
+
 def _onde_quando(evs: list[dict], dias: list[str]) -> str:
     o = re.sub(r"\b(no|na|nos|nas) ", "", textos.onde(evs))
     d = textos.dias_extenso(dias)
@@ -174,11 +211,12 @@ def _capa(evs, forma, oficiais, resumo, ordem_phens, ref, dias, linhas=None) -> 
     cabe["cor"] = rp["cor"]
     if forma == "atualizacao" and ref:        # «a previsão baixou»: neutra, para não soar a alarme
         r0 = (ref.get("fenomenos") or {}).get(rp["fenomeno"])
-        if r0 and _pc(rp["numero"]) < _pc(r0.get("numero")):
+        if isinstance(r0, dict) and _baixou(r0, rp):
             cabe["cor"] = "neutro"
             cabe["titulo"] = f"{nomes}: a previsão baixou"
     if area in frases.AREA:
-        cabe["numero_legenda"] = (f"de probabilidade de {frases.CRITERIO[rp['fenomeno']]} "
+        crit = (frases.CRITERIO_VERMELHO if rp["cor"] == "vermelho" else frases.CRITERIO)
+        cabe["numero_legenda"] = (f"de probabilidade de {crit[rp['fenomeno']]} "
                                   f"{_onde_legenda(area)}, o nível {rp['cor']} dos critérios do IPMA.")
     cabe["nota"] = escolha.frase_ipma(ordem_phens, dias, oficiais, True)
     nome_area = frases.AREA[area][0] if area in frases.AREA else ""
@@ -228,21 +266,26 @@ def ficha(evs: list[dict], forma: str, oficiais, figs: dict[str, Path], texto: s
     livres = MAX_IMAGENS - 1 - tendencia - sinoptico          # lugares para os mapas
     if mapas:
         for phen in [p for p in ordem_phens if f"prob_{p}" in figs][:max(livres, 0)]:
-            ev, r = ev_de[phen], resumo["fenomenos"][phen]
+            ev = ev_de[phen]
+            code, p_o = _mais_provavel(ev)        # o mapa é o da probabilidade do laranja
             alt = (f"Mapa de {REGIONS[_regiao(ev)].name} com a probabilidade de {frases.CRITERIO[phen]}: "
-                   + (f"{frases.AREA[r['area']][0]} {_pc(r['numero'])} %, a área mais provável."
-                      if r["area"] in frases.AREA else "sem áreas em destaque."))
+                   + (f"{frases.AREA[code][0]} {_pc(p_o)} %, a área mais provável."
+                      if code in frases.AREA else "sem áreas em destaque."))
             mete(f"prob_{phen}.png", f"prob_{phen}", {
                 "titulo": frases.TITULO_PROB[phen],
                 "subtitulo": f"{ens_label(phen, figures.ev_groups(ev))} · {fmt_days(ev['days'])}",
                 "recorte_topo": RECORTE_TOPO, "alt": _alt(alt)})
     if tendencia:
         em = textos._em(rp["area"]) if rp["area"] in frases.AREA else ""
+        qual = "do nível vermelho " if rp["cor"] == "vermelho" else ""
+        # o número da run mais recente; um evento cancelado ficou abaixo do que se mostra
+        ultimo = (f"{_pc(rp['numero'])} %" if rp["numero"] is not None
+                  else f"menos de {textos.P_SAIDA} %")
         mete("tendencia.png", "tendencia", {
             "titulo": "Como a previsão evoluiu",
             "subtitulo": f"Probabilidade {em}, previsão a previsão".replace("  ", " "),
-            "alt": _alt(f"Gráfico da probabilidade {em}, previsão a previsão, "
-                        f"{_pc(rp['numero'])} % na mais recente.".replace("  ", " "))})
+            "alt": _alt(f"Gráfico da probabilidade {qual}{em}, previsão a previsão, "
+                        f"{ultimo} na mais recente.".replace("  ", " "))})
     if sinoptico:
         preset = figures.synoptic_preset(principal_ev or {"phen": resumo["principal"]})
         mete("sinoptico.png", "sinoptico", {

@@ -179,8 +179,24 @@ def test_ficha_figura_em_falta_fica_de_fora(tmp_path):
     assert [s["figura"] for s in proposta["slides"]] == ["prob_nevoeiro.png", "sinoptico.png"]
 
 
-def _ref(numero, phen="nevoeiro", principal=None):
-    return {"principal": principal or phen, "fenomenos": {phen: {"numero": numero}}}
+def test_capa_dois_eventos_do_mesmo_fenomeno(tmp_path):
+    """I4: a capa e o registo falam do evento mais grave do fenómeno, como o texto."""
+    a = evento("vento", [dia(3)], {"Porto": 0.3}, "laranja", eid="vento-a")
+    b = evento("vento", [dia(5)], {"Faro": 0.85}, "laranja", eid="vento-b")
+    evs = [b, a]
+    resumo = escolha.resumo_situacao(evs, [])
+    txt = texto.texto(evs, "completa", [])
+    p, _ = F.ficha(evs, "completa", [], _figs(tmp_path, [b]), txt, resumo, AGORA)
+    assert p["capa"]["numero"] == "85 %" and "Faro" in p["capa"]["numero_legenda"]
+    assert "• Faro 85 %" in txt
+    assert p["registo"]["fenomenos"]["vento"]["evento"] == "vento-b"
+
+
+def _ref(numero, phen="nevoeiro", principal=None, nivel=None):
+    r = {"numero": numero}
+    if nivel:
+        r.update(nivel=nivel, cor="vermelho" if nivel == "vermelho" else "laranja")
+    return {"principal": principal or phen, "fenomenos": {phen: r}}
 
 
 def test_baixou_compara_com_publicacao(tmp_path):
@@ -211,8 +227,74 @@ def test_baixou_vermelho_mesma_regra(tmp_path):
     ev["areas"][codigo("Guarda")]["p_r"] = 0.4
     resumo = escolha.resumo_situacao([ev], [])
     p, _ = F.ficha([ev], "atualizacao", [], _figs(tmp_path, [ev]), "x", resumo, AGORA,
-                   ref=_ref(0.6, "vento"))
+                   ref=_ref(0.6, "vento", nivel="vermelho"))
     assert p["capa"]["cor"] == "neutro" and p["capa"]["numero"] == "40 %"
+
+
+def _vento_faro(nivel, p_o, p_r):
+    ev = evento("vento", [dia(7)], {"Faro": p_o}, nivel, eid="vento-1")
+    ev["areas"]["FAR"]["p_r"] = p_r
+    return ev
+
+
+def test_subida_ao_vermelho_nao_e_baixou(tmp_path):
+    """C1: publicado laranja 80 %, agora vermelho com 45 % de chegar ao vermelho (92 % ao laranja):
+    o nível subiu, a capa é vermelha e não diz «baixou»."""
+    pub = escolha.resumo_situacao([_vento_faro("laranja", 0.80, 0.0)], [])
+    ev = _vento_faro("vermelho", 0.92, 0.45)
+    resumo = escolha.resumo_situacao([ev], [])
+    p, _ = F.ficha([ev], "atualizacao", [], _figs(tmp_path, [ev]), "x", resumo, AGORA, ref=pub)
+    assert p["capa"]["cor"] == "vermelho" and p["capa"]["numero"] == "45 %"
+    assert "baixou" not in p["capa"]["titulo"]
+
+
+def test_descida_do_vermelho_e_baixou(tmp_path):
+    """C1: publicado vermelho 45 %, agora laranja 90 %: o nível desceu, por isso «a previsão
+    baixou» (neutra), embora o número seja maior."""
+    pub = escolha.resumo_situacao([_vento_faro("vermelho", 0.95, 0.45)], [])
+    ev = _vento_faro("laranja", 0.90, 0.05)
+    resumo = escolha.resumo_situacao([ev], [])
+    p, _ = F.ficha([ev], "atualizacao", [], _figs(tmp_path, [ev]), "x", resumo, AGORA, ref=pub)
+    assert p["capa"]["cor"] == "neutro" and p["capa"]["numero"] == "90 %"
+    assert p["capa"]["titulo"].endswith("a previsão baixou")
+    # o mesmo nível compara os números: laranja 95 % -> laranja 90 % não chega a baixar 15
+    # pontos, mas baixou
+    pub = escolha.resumo_situacao([_vento_faro("laranja", 0.95, 0.0)], [])
+    p, _ = F.ficha([ev], "atualizacao", [], _figs(tmp_path, [ev]), "x", resumo, AGORA, ref=pub)
+    assert p["capa"]["cor"] == "neutro"
+    # vigilância -> laranja com número mais baixo: o nível subiu, não baixou
+    vig = evento("vento", [dia(7)], {"Faro": 0.55}, None, eid="vento-1")
+    pub = escolha.resumo_situacao([vig], [])
+    lar = _vento_faro("laranja", 0.50, 0.0)
+    r = escolha.resumo_situacao([lar], [])
+    p, _ = F.ficha([lar], "atualizacao", [], _figs(tmp_path, [lar]), "x", r, AGORA, ref=pub)
+    assert p["capa"]["cor"] == "laranja" and "baixou" not in p["capa"]["titulo"]
+
+
+def test_vermelho_legenda_e_alts(tmp_path):
+    """C2: num evento vermelho o número da capa é o do vermelho e a legenda diz o critério do
+    vermelho; o mapa (probabilidade do laranja) cita a probabilidade do laranja; a tendência diz
+    «do nível vermelho»."""
+    ev = _vento_faro("vermelho", 0.92, 0.45)
+    resumo = escolha.resumo_situacao([ev], [])
+    p, _ = F.ficha([ev], "completa", [], _figs(tmp_path, [ev]), "x", resumo, AGORA)
+    capa = p["capa"]
+    assert capa["numero"] == "45 %" and capa["cor"] == "vermelho"
+    assert capa["numero_legenda"] == ("de probabilidade de haver rajadas de mais de 130 km/h no "
+                                      "distrito de Faro, o nível vermelho dos critérios do IPMA.")
+    mapa, tend = p["slides"][0], p["slides"][1]
+    assert mapa["figura"] == "prob_vento.png"
+    assert "Faro 92 %" in mapa["alt"] and "45 %" not in mapa["alt"]
+    assert "rajadas de 91 km/h ou mais" in mapa["alt"]
+    assert tend["figura"] == "tendencia.png"
+    assert tend["alt"] == ("Gráfico da probabilidade do nível vermelho em Faro, previsão a "
+                           "previsão, 45 % na mais recente.")
+    # no laranja, como antes
+    lar = _vento_faro("laranja", 0.8, 0.0)
+    p, _ = F.ficha([lar], "completa", [], _figs(tmp_path, [lar]), "x",
+                   escolha.resumo_situacao([lar], []), AGORA)
+    assert p["slides"][1]["alt"] == ("Gráfico da probabilidade em Faro, previsão a previsão, "
+                                     "80 % na mais recente.")
 
 
 def test_ficha_cancelamento_so_capa_e_tendencia(tmp_path):

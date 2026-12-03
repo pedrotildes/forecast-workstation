@@ -52,6 +52,23 @@ CRITERIO = {
     "nevoeiro": "o nevoeiro durar 72 horas seguidas",
 }
 
+# O mesmo para o nível vermelho (a legenda da capa de um evento vermelho, cujo número é a
+# probabilidade de chegar ao vermelho); valores de criteria.py: o IPMA escreve «> 130 km/h».
+CRITERIO_VERMELHO = {
+    "vento": "haver rajadas de mais de 130 km/h",
+    "chuva": "chover mais de 60 mm em 6 horas",
+    "chuva1h": "chover mais de 40 mm numa hora",
+    "calor": ("a temperatura máxima passar o valor do nível vermelho de cada distrito durante dois "
+              "dias seguidos"),
+    "frio": ("a temperatura mínima ficar abaixo do valor do nível vermelho de cada distrito durante "
+             "dois dias seguidos"),
+    "mar": "as ondas chegarem aos 7 metros ou mais (9 metros nos Açores)",
+    "neve": ("a neve acumulada em 24 horas passar de 15 cm abaixo dos 1000 m (mais, a maior "
+             "altitude)"),
+    "trovoada": "as condições favorecerem trovoadas muito fortes",
+    "nevoeiro": "o nevoeiro durar 96 horas seguidas",
+}
+
 TITULO_PROB = {
     "vento": "Probabilidade de rajadas de 91 km/h ou mais",
     "chuva": "Probabilidade de 41 mm ou mais em 6 h",

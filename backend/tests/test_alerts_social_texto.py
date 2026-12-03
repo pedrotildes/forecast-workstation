@@ -664,6 +664,23 @@ def test_verificacao_laranja_com_antecedencia_e_observado():
     assert "O IPMA chegou ao laranja na Guarda." in sem
 
 
+def test_verificacao_vermelho_redacao():
+    """C2: o número publicado de um evento vermelho é a probabilidade do nível vermelho, e o
+    texto di-lo por extenso."""
+    evs, of = _cenarios()["vermelho"]
+    pub = _publicadas(evs, of)
+    reg = copy.deepcopy(pub[0]["registo"])
+    reg["fenomenos"]["vento"]["numero"] = 0.55
+    pub.append({"quando": "2026-12-03T20:41:00Z", "registo": reg})
+    t = texto.texto(evs, "verificacao", of, publicadas=pub, verif=_verif(evs, ipma="orange"),
+                    avisos={})
+    assert ("A 3 de dezembro às 8h41 publicámos 40 % de probabilidade do nível vermelho para "
+            "Faro; na última publicação, a 3 de dezembro às 20h41, 55 % de probabilidade do nível "
+            "vermelho.") in t
+    assert "(nível vermelho)" not in t
+    _regras(t)
+
+
 def test_verificacao_sem_dados_levanta():
     ev, of = _3dez()
     pub = _publicadas([ev], of)

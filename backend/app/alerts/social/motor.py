@@ -232,7 +232,8 @@ class _Motor:
         ult = entregas[-1] if entregas else None
         cancelados = all(e.get("status") == "cancelado" for e in evs)
         ref_pub = (pub[-1].get("registo") or {}) if pub else None
-        resumo = escolha.resumo_situacao(evs, self.oficiais)
+        # o registo leva os números da run mais recente (um evento cancelado: nenhum)
+        resumo = escolha.na_ultima_run(escolha.resumo_situacao(evs, self.oficiais), evs)
         if pub:
             verif = self.verificavel(serie, evs, pub)
             if verif is not None:
