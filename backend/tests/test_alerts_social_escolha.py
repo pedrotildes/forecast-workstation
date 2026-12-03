@@ -332,8 +332,8 @@ def test_area_formas():
 
 
 def test_tabelas_por_fenomeno():
-    for t in (frases.NOME, frases.ICONE, frases.MECANISMO, frases.CRITERIO, frases.TITULO_PROB,
-              frases.HASHTAGS):
+    for t in (frases.NOME, frases.NOME_CURTO, frases.ICONE, frases.MECANISMO, frases.CRITERIO,
+              frases.TITULO_PROB, frases.HASHTAGS):
         assert set(t) == set(criteria.PHENOMENA)
     assert set(frases.NOTA) == {"nevoeiro", "trovoada", "chuva1h", "neve"}
     for p, v in criteria.PHENOMENA.items():

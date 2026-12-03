@@ -14,6 +14,7 @@ Funções puras; só a verificação lê, quando não lho dão, o arquivo dos av
 from __future__ import annotations
 
 import datetime as dt
+import re
 
 from .. import areas, verify
 from ..criteria import IPMA_TYPE
@@ -348,17 +349,24 @@ def _areas_ipma(phens: list[str], dias: list[str], oficiais) -> list[str]:
     return list(dict.fromkeys(a for _, _, a in _avisos_ipma(phens, dias, oficiais)))
 
 
-def _ipma_compacta(phens: list[str], dias: list[str], oficiais) -> str:
-    """A frase do IPMA em poucas palavras, para um texto longo: por tipo, o nível mais alto e
-    em quantas áreas, e os níveis abaixo dele («aviso laranja de vento em 5 áreas (e amarelo
-    em 7)»). Cada área conta uma vez, no nível mais alto que tem."""
+def _por_tipo(phens: list[str], dias: list[str], oficiais) -> dict[str, dict[str, str]]:
+    """``{tipo: {área: nível mais alto}}`` dos avisos do IPMA da frase."""
     por_tipo: dict[str, dict[str, str]] = {}
     for tipo, nivel, area in _avisos_ipma(phens, dias, oficiais):
         maior = por_tipo.setdefault(tipo, {})
         if _GRAU_IPMA[nivel] > _GRAU_IPMA.get(maior.get(area), 0):
             maior[area] = nivel
+    return por_tipo
+
+
+def _ipma_compacta(phens: list[str], dias: list[str], oficiais, curta: bool = False) -> str:
+    """A frase do IPMA em poucas palavras, para um texto longo: por tipo, o nível mais alto e
+    em quantas áreas, e os níveis abaixo dele («aviso laranja de vento em 5 áreas (e amarelo
+    em 7)»). Cada área conta uma vez, no nível mais alto que tem. ``curta``: «IPMA: …», para a
+    capa."""
+    por_tipo = _por_tipo(phens, dias, oficiais)
     if not por_tipo:
-        return escolha.frase_ipma(phens, dias, oficiais, False)
+        return escolha.frase_ipma(phens, dias, oficiais, curta)
     partes = []
     for tipo, maior in por_tipo.items():
         conta = {nv: sum(1 for x in maior.values() if x == nv)
@@ -370,7 +378,27 @@ def _ipma_compacta(phens: list[str], dias: list[str], oficiais) -> str:
         if niveis[1:]:
             s += " (e " + ", ".join(f"{_NOME_IPMA[nv]} em {conta[nv]}" for nv in niveis[1:]) + ")"
         partes.append(s)
-    return f"O IPMA tem {_lista(partes)}."
+    return ("IPMA: " if curta else "O IPMA tem ") + f"{_lista(partes)}."
+
+
+def notas_ipma(phens: list[str], dias: list[str], oficiais) -> list[str]:
+    """As formas da nota do IPMA na capa, da mais completa à mais curta: a frase inteira, a
+    compacta (quantas áreas por tipo e nível), só o nível mais alto de cada tipo («IPMA: aviso
+    laranja de vento e agitação marítima; aviso amarelo de precipitação.») e, no fim, só
+    quantos tipos e o nível mais alto."""
+    out = [escolha.frase_ipma(phens, dias, oficiais, True)]
+    por_tipo = _por_tipo(phens, dias, oficiais)
+    if not por_tipo:
+        return out
+    out.append(_ipma_compacta(phens, dias, oficiais, True))
+    topo = {t: max(m.values(), key=_GRAU_IPMA.__getitem__) for t, m in por_tipo.items()}
+    grupos = [(nv, [t.lower() for t in topo if topo[t] == nv]) for nv in ("red", "orange", "yellow")]
+    out.append("IPMA: " + "; ".join(f"aviso {_NOME_IPMA[nv]} de {_lista(ts)}"
+                                    for nv, ts in grupos if ts) + ".")
+    alto = max(topo.values(), key=_GRAU_IPMA.__getitem__)
+    out.append(f"IPMA: avisos de {len(topo)} tipos nestes dias, o mais alto {_NOME_IPMA[alto]}."
+               if len(topo) > 1 else f"IPMA: aviso {_NOME_IPMA[alto]} nestes dias.")
+    return out
 
 
 def _hashtags(phens: list[str], codes: list[str], dias: list[str], oficiais) -> str:
@@ -594,6 +622,17 @@ def _observado(dias: list[str], linhas: list[dict]) -> str:
         f"dia {dt.date.fromisoformat(d).day}, {o}" for d, o in obs)
 
 
+MAX_OBSERVADO = 36            # caracteres do valor observado numa linha da capa
+
+
+def _observado_curto(linhas: list[dict]) -> str:
+    """O primeiro valor observado («rajada 131 km/h (Cabo Carvoeiro)»), para uma linha curta da
+    capa; sem o local quando fica comprido."""
+    o = next((x["obs"] for x in linhas if x.get("obs")), "")
+    o = o.split("; ")[0].split(", ")[0]
+    return re.sub(r" \([^)]*\)$", "", o) if len(o) > MAX_OBSERVADO else o
+
+
 def _forma_publicada(entrada: dict) -> str:
     """A forma de uma entrada de ``publicadas.json``, tirada do id
     ``forecast-avisos.{serie}.{run}.{forma}.{n}``; um id de outro formato (uma publicação
@@ -654,8 +693,9 @@ def linhas_verificacao(evs: list[dict], publicadas: list[dict] | None, verif: di
                        ) -> list[str]:
     """As linhas da capa «Como correu» (no máximo 4), com os números da verificação.
 
-    Um fenómeno: «Publicámos: Guarda 64 % · 3 dez, 8h41» (a primeira publicação, hora de
-    Lisboa), «IPMA: aviso amarelo» ou «IPMA: sem aviso», e «Observado: …» quando houver. Vários:
+    Um fenómeno: «Publicámos: Guarda 64 % · 3 dez, 8h41» (a última publicação, a mesma do
+    veredicto do texto, hora de Lisboa), «IPMA: aviso amarelo» ou «IPMA: sem aviso», e
+    «Observado: …» numa linha curta (o primeiro valor observado) quando houver. Vários:
     uma linha por fenómeno, «Vento forte: 82 % → IPMA laranja», pela ordem do texto. O nível do
     IPMA é o da área publicada, nos dias do evento. Sem o registo de um desses dias levanta
     ValueError («verificação incompleta»), como ``texto``."""
@@ -667,10 +707,10 @@ def linhas_verificacao(evs: list[dict], publicadas: list[dict] | None, verif: di
     for p in phens:
         ev = por_phen.get(p)
         pubs = [(t, f[p]) for t, f in entradas if isinstance(f.get(p), dict)]
-        if pubs:
-            t0, r0 = pubs[0]
+        if pubs:          # a última publicação, a mesma do veredicto do texto
+            t0, r0 = pubs[-1]
             code, n, vermelho = r0.get("area"), r0.get("numero"), r0.get("nivel") == "vermelho"
-            dias = list((ev or {}).get("days") or pubs[-1][1].get("dias") or [])
+            dias = list((ev or {}).get("days") or r0.get("dias") or [])
         elif ev is not None:
             r = escolha.resumo_fenomeno(ev, [])
             t0, code, n, vermelho, dias = None, r["area"], None, False, list(ev["days"])
@@ -680,7 +720,7 @@ def linhas_verificacao(evs: list[dict], publicadas: list[dict] | None, verif: di
             continue
         _exigir_dias(dias, verif)
         linhas = _linhas_area(IPMA_TYPE[p], code, dias, verif)
-        itens.append((p, t0, code, n, vermelho, _nivel_ipma(linhas), _observado(dias, linhas)))
+        itens.append((p, t0, code, n, vermelho, _nivel_ipma(linhas), _observado_curto(linhas)))
     if not itens:
         return []
 

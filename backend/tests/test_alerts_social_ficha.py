@@ -1,7 +1,9 @@
 """Figuras para as redes e ficha da proposta (figures.trend(social=True), alerts/social/ficha.py)."""
 import asyncio
+import copy
 import datetime as dt
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -9,7 +11,7 @@ import pytest
 from PIL import Image
 
 from alerts_social_helpers import codigo, dia, evento, fixture
-from app.alerts import figures
+from app.alerts import criteria, figures
 from app.alerts.social import escolha, frases, texto
 from app.alerts.social import ficha as F
 
@@ -357,6 +359,196 @@ def test_ficha_ilhas_regiao_e_serie_dada(tmp_path):
     assert p["id"].startswith("forecast-avisos.situacao-20261207-2.")
     assert "Costa norte da Madeira 70 %" in p["slides"][0]["alt"]
     assert "Madeira" in p["slides"][0]["alt"]
+
+
+# ------------------------------------------------------------------------- capas que cabem (I1, M2)
+PUBLICADOR = Path("/Users/pedrotildes/Projetos/Isoline/publicador")
+
+
+def _desenhar(capa: dict, tmp_path, monkeypatch) -> tuple[list, list]:
+    """Desenha a capa com o ``slides.capa`` do publicador e devolve ``(escritos, caixas)``:
+    ``(texto, y de cima, y de baixo)`` de cada bloco de texto e os retângulos das caixas."""
+    monkeypatch.syspath_prepend(str(PUBLICADOR))
+    slides = pytest.importorskip("publicador.slides")
+    if not Path(slides.FONTE).exists() or not (slides.MARCA / "icone_escuro.png").exists():
+        pytest.skip("sem a letra ou a marca do publicador")
+    from PIL import ImageDraw
+    escritos, caixas = [], []
+    escrever, retangulo = slides.escrever, ImageDraw.ImageDraw.rounded_rectangle
+
+    def escreve(d, xy, texto, f, cor, largura, entrelinha=1.25):
+        y = escrever(d, xy, texto, f, cor, largura, entrelinha)
+        escritos.append((texto, xy[1], y))
+        return y
+
+    def caixa(self, xy, *a, **kw):
+        caixas.append(tuple(xy))
+        return retangulo(self, xy, *a, **kw)
+
+    monkeypatch.setattr(slides, "escrever", escreve)
+    monkeypatch.setattr(ImageDraw.ImageDraw, "rounded_rectangle", caixa)
+    slides.capa(capa, "previsao", tmp_path / "capa.jpg")
+    return escritos, caixas
+
+
+def _sem_sobreposicao(capa: dict, tmp_path, monkeypatch) -> None:
+    escritos, caixas = _desenhar(capa, tmp_path, monkeypatch)
+    rodape = next(t for t in escritos if t[0].startswith("Previsão da isoline.earth"))
+    corpo = [t for t in escritos if t[0] not in (capa.get("nota"), rodape[0])]
+    fundo = max(y for _, _, y in corpo)
+    if capa.get("numero") and not capa.get("numero_legenda"):
+        fundo = max(fundo, max(t[2] for t in corpo if t[0] in (capa["titulo"],
+                                                               capa.get("onde_quando"))) + 330)
+    limite = caixas[0][1] if capa.get("nota") else rodape[1]
+    assert fundo <= limite - 10, (fundo, limite, capa)
+    titulo = next(t for t in escritos if t[0] == capa["titulo"])
+    assert titulo[2] - titulo[1] <= 2 * int(92 * 1.1), capa["titulo"]    # no máximo 2 linhas
+
+
+def _capas_de_teste():
+    """As capas dos cenários dos testes do texto, do temporal da revisão e de cada fenómeno com
+    as áreas de nome mais comprido, em todas as formas."""
+    from test_alerts_social_texto import _cenarios, _publicadas, _verif, _cancelado
+    out = []
+    cenarios = dict(_cenarios())
+    cenarios["revisao"] = _temporal_revisao()
+    for phen in frases.NOME:
+        for code in ("VCT", "MRM", "AOC"):
+            for nivel in ("laranja", "vermelho"):
+                ev = evento(phen, ["2026-11-30", "2026-12-01", "2026-12-02"], {code: 0.83},
+                            nivel, eid=f"{phen}-{code}")
+                ev["areas"][code]["p_r"] = 0.47
+                cenarios[f"{phen}-{code}-{nivel}"] = ([ev], [])
+    for nome, (evs, of) in cenarios.items():
+        resumo = escolha.resumo_situacao(evs, of)
+        ref = copy.deepcopy(resumo)
+        for r in ref["fenomenos"].values():
+            r["numero"] = 1.0
+        for forma, kw in (("completa", {}), ("atualizacao", {"ref": ref})):
+            out.append((nome, forma, F._capa(evs, forma, of, resumo,
+                                             [r["fenomeno"] for r in escolha.ordem(
+                                                 list(resumo["fenomenos"].values()))],
+                                             kw.get("ref"), texto._dias(evs))))
+        canc = [_cancelado(e) for e in evs]
+        r_c = escolha.resumo_situacao(canc, of)
+        out.append((nome, "cancelamento", F.ficha(canc, "cancelamento", of, {}, "x", r_c,
+                                                  AGORA)[0]["capa"]))
+        obs = "visibilidade < 1 km durante 14 h (Guarda); rajada 131 km/h (Cabo Carvoeiro)"
+        verif = _verif(evs, ipma="orange", obs=obs)
+        pub = _publicadas(evs, of)
+        linhas = texto.linhas_verificacao(evs, pub, verif)
+        out.append((nome, "verificacao", F.ficha(evs, "verificacao", of, {}, "x", resumo, AGORA,
+                                                 linhas=linhas)[0]["capa"]))
+    return out
+
+
+def _temporal_revisao():
+    """O temporal com que a revisão viu a capa tapada (vento, chuva e mar na costa, com avisos
+    do IPMA de três tipos em muitas áreas)."""
+    costa = ["Viana do Castelo", "Braga", "Porto", "Aveiro", "Coimbra", "Leiria", "Lisboa",
+             "Setúbal", "Faro"]
+    interior = ["Vila Real", "Bragança", "Viseu", "Guarda"]
+
+    def w(tipo, nivel, nome, fim):
+        return {"type": tipo, "level": nivel, "area": codigo(nome),
+                "start": "2026-12-06T06:00:00", "end": fim}
+
+    of = ([w("Vento", "orange", n, "2026-12-07T18:00:00") for n in costa[:5]]
+          + [w("Vento", "yellow", n, "2026-12-07T21:00:00") for n in costa[5:] + interior]
+          + [w("Precipitação", "orange", n, "2026-12-07T12:00:00") for n in costa[:3]]
+          + [w("Precipitação", "yellow", n, "2026-12-08T06:00:00") for n in costa[3:]]
+          + [w("Agitação Marítima", "orange", n, "2026-12-08T00:00:00") for n in costa])
+    v = evento("vento", [dia(6), dia(7)], {n: 0.8 - 0.03 * i for i, n in enumerate(costa)},
+               "laranja", eid="v")
+    c = evento("chuva", [dia(7), dia(8)], {n: 0.75 - 0.04 * i for i, n in enumerate(costa[:6])},
+               "laranja", eid="c")
+    m = evento("mar", [dia(7), dia(8)], {n: 0.9 - 0.02 * i for i, n in enumerate(costa)},
+               "laranja", eid="m")
+    return [v, c, m], of
+
+
+def test_capa_do_temporal_cabe(tmp_path, monkeypatch):
+    """I1: no temporal da revisão a nota da capa passa à forma curta do IPMA, a legenda não
+    leva parênteses e o título não passa de duas linhas; desenhada pelo publicador, a caixa da
+    nota fica abaixo da legenda."""
+    evs, of = _temporal_revisao()
+    resumo = escolha.resumo_situacao(evs, of)
+    completa = F.ficha(evs, "completa", of, {}, "x", resumo, AGORA)[0]["capa"]
+    assert len(completa["nota"]) <= 120 and completa["nota"].startswith("IPMA: aviso laranja")
+    assert "(" not in completa["numero_legenda"]
+    assert completa["numero_legenda"] == ("de probabilidade de as ondas chegarem aos 5 metros ou "
+                                          "mais no distrito de Viana do Castelo, o nível laranja "
+                                          "dos critérios do IPMA.")
+    ref = {"principal": "mar", "fenomenos": {"mar": {"numero": 0.99, "nivel": "laranja",
+                                                      "cor": "laranja"}}}
+    baixou = F.ficha(evs, "atualizacao", of, {}, "x", resumo, AGORA, ref=ref)[0]["capa"]
+    assert baixou["titulo"] == "Agitação marítima: a previsão baixou"
+    for capa in (completa, baixou):
+        _sem_sobreposicao(capa, tmp_path, monkeypatch)
+
+
+def test_capas_cabem_todas(tmp_path, monkeypatch):
+    """I1: nenhuma capa dos cenários (todas as formas, todos os fenómenos com as áreas de nome
+    mais comprido) tem texto tapado pela nota ou pelo rodapé, desenhada pelo publicador."""
+    vistos = 0
+    for nome, forma, capa in _capas_de_teste():
+        assert "(" not in (capa.get("numero_legenda") or "") or forma == "cancelamento", capa
+        _sem_sobreposicao(capa, tmp_path, monkeypatch)
+        vistos += 1
+    assert vistos > 100
+
+
+def test_criterio_da_capa():
+    """I1: o critério da legenda da capa não tem parênteses; onde o parêntese do texto falava
+    da própria área, a capa diz o limiar dela."""
+    c = frases.criterio_capa
+    assert c("vento", False, "VCT") == "haver rajadas de 91 km/h ou mais"
+    assert c("vento", False, "AOC") == "haver rajadas de 101 km/h ou mais"
+    assert c("vento", False, "MRM") == "haver rajadas de 111 km/h ou mais"
+    assert c("vento", True, "AOC") == "haver rajadas de mais de 130 km/h"
+    assert c("mar", False, "PTO") == "as ondas chegarem aos 5 metros ou mais"
+    assert c("mar", False, "ACE") == "as ondas chegarem aos 7 metros ou mais"
+    assert c("mar", True, "ACE") == "as ondas chegarem aos 9 metros ou mais"
+    assert c("nevoeiro", False, "GDA") == frases.CRITERIO["nevoeiro"]
+    assert (criteria.GUST_AZORES["laranja"], criteria.GUST_HIGH["laranja"]) == (100.5, 110.5)
+    assert criteria.WAVES_AZORES == {"laranja": 7.0, "vermelho": 9.0}
+    for p in frases.NOME:
+        for v in (False, True):
+            for code in frases.AREA:
+                t = c(p, v, code)
+                assert "(" not in t and t, (p, v, code)
+                assert not re.search(r"\b(aviso|alerta)", t, re.I)
+
+
+def test_capa_como_correu(tmp_path, monkeypatch):
+    """M2: o título da capa da verificação diz «Como correu»; sem legenda por baixo das linhas
+    do IPMA e do observado; as linhas citam a mesma publicação que o veredicto do texto (a
+    última)."""
+    from test_alerts_social_texto import _publicadas, _verif
+    f = fixture()
+    ev, of = f["evento"], f["ipma_active"]
+    pub = _publicadas([ev], of)
+    alta = copy.deepcopy(pub[0]["registo"])
+    alta["fenomenos"]["nevoeiro"]["numero"] = 0.82
+    pub.append({"quando": "2026-12-03T20:41:00Z", "registo": alta})
+    verif = _verif([ev], ipma="yellow", obs="visibilidade < 1 km durante 14 h (Guarda)")
+    linhas = texto.linhas_verificacao([ev], pub, verif)
+    assert linhas[0] == "Publicámos: Guarda 82 % · 3 dez, 20h41"
+    t = texto.texto([ev], "verificacao", of, publicadas=pub, verif=verif, avisos={})
+    assert "82 %" in t and "O nível laranja não chegou: a previsão ficou acima" in t
+    resumo = escolha.resumo_situacao([ev], of)
+    capa = F.ficha([ev], "verificacao", of, {}, t, resumo, AGORA, linhas=linhas)[0]["capa"]
+    assert capa["titulo"] == "Como correu: nevoeiro persistente"
+    assert capa["numero_legenda"] is None and capa["linhas"] == linhas
+    _sem_sobreposicao(capa, tmp_path, monkeypatch)
+    # vários fenómenos: a legenda explica as setas
+    from test_alerts_social_texto import _temporal
+    evs = _temporal()
+    linhas = texto.linhas_verificacao(evs, _publicadas(evs, []), _verif(evs, ipma="orange"))
+    capa = F.ficha(evs, "verificacao", [], {}, "x", escolha.resumo_situacao(evs, []), AGORA,
+                   linhas=linhas)[0]["capa"]
+    assert capa["titulo"].startswith("Como correu: ")
+    assert "o que publicámos" in capa["numero_legenda"] and "IPMA" in capa["numero_legenda"]
 
 
 # ------------------------------------------------------------------------- valida_ate

@@ -783,13 +783,19 @@ def test_linhas_verificacao_um_fenomeno():
     assert texto.linhas_verificacao([ev], pub, _verif([ev], ipma="yellow")) == [
         "Publicámos: Guarda 64 % · 3 dez, 8h41", "IPMA: aviso amarelo"]
     obs = "visibilidade < 1 km durante 14 h (Guarda)"
+    # I1: o observado numa linha curta (sem o local, quando fica comprido)
     assert texto.linhas_verificacao([ev], pub, _verif([ev], ipma=None, obs=obs)) == [
-        "Publicámos: Guarda 64 % · 3 dez, 8h41", "IPMA: sem aviso", f"Observado: {obs}"]
+        "Publicámos: Guarda 64 % · 3 dez, 8h41", "IPMA: sem aviso",
+        "Observado: visibilidade < 1 km durante 14 h"]
+    obs = "rajada 131 km/h (Sagres), vento médio 80 km/h (Sagres)"
+    assert texto.linhas_verificacao([ev], pub, _verif([ev], obs=obs))[-1] == \
+        "Observado: rajada 131 km/h (Sagres)"
     assert texto.linhas_verificacao([ev], pub, _verif([ev], ipma="red"))[1] == \
         "IPMA: aviso vermelho"
 
 
-def test_linhas_verificacao_primeira_publicacao():
+def test_linhas_verificacao_ultima_publicacao():
+    """M2: as linhas da capa citam a última publicação, a mesma do veredicto do texto."""
     ev, of = _3dez()
     reg = escolha.resumo_situacao([ev], of)
     alta = copy.deepcopy(reg)
@@ -801,7 +807,7 @@ def test_linhas_verificacao_primeira_publicacao():
            {"id": "forecast-avisos.situacao-20261203.2026120300.cancelamento.3",
             "quando": "2026-12-02T09:00:00Z", "registo": alta}]       # não conta
     assert texto.linhas_verificacao([ev], pub, _verif([ev]))[0] == \
-        "Publicámos: Guarda 64 % · 3 dez, 9h"
+        "Publicámos: Guarda 82 % · 3 dez, 20h41"
 
 
 def test_linhas_verificacao_varios_fenomenos():

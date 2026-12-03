@@ -5,6 +5,8 @@ não usam «aviso» nem «alerta» para a nossa previsão (essas palavras são d
 """
 from __future__ import annotations
 
+import re
+
 from .. import areas as _areas
 from .. import criteria
 
@@ -12,6 +14,14 @@ NOME = {
     "vento": "Vento forte", "chuva": "Chuva forte", "chuva1h": "Chuva intensa",
     "calor": "Tempo quente", "frio": "Tempo frio", "mar": "Agitação marítima", "neve": "Neve",
     "trovoada": "Trovoadas fortes", "nevoeiro": "Nevoeiro persistente",
+}
+
+# Os nomes curtos, para o título da capa quando os nomes inteiros não cabem («Vento forte,
+# chuva e agitação marítima»).
+NOME_CURTO = {
+    "vento": "vento", "chuva": "chuva", "chuva1h": "chuva intensa", "calor": "calor",
+    "frio": "frio", "mar": "agitação marítima", "neve": "neve", "trovoada": "trovoadas",
+    "nevoeiro": "nevoeiro",
 }
 
 ICONE = {p: v["icon"] for p, v in criteria.PHENOMENA.items()}
@@ -68,6 +78,36 @@ CRITERIO_VERMELHO = {
     "trovoada": "as condições favorecerem trovoadas muito fortes",
     "nevoeiro": "o nevoeiro durar 96 horas seguidas",
 }
+
+# A legenda da capa não leva parênteses: o critério do texto sem eles, exceto onde o parêntese
+# falava da própria área (o limiar dela, de criteria.py) e no calor, no frio e na neve (mais
+# curtos, para caberem na capa).
+_CAPA = {
+    ("vento", False, "acores"): "haver rajadas de 101 km/h ou mais",
+    ("vento", False, "MRM"): "haver rajadas de 111 km/h ou mais",
+    ("mar", False, "acores"): "as ondas chegarem aos 7 metros ou mais",
+    ("mar", True, "acores"): "as ondas chegarem aos 9 metros ou mais",
+    ("calor", False, None): "a temperatura máxima passar o limite local dois dias seguidos",
+    ("calor", True, None): ("a temperatura máxima passar o limite vermelho local dois dias "
+                            "seguidos"),
+    ("frio", False, None): "a temperatura mínima descer abaixo do limite local dois dias seguidos",
+    ("frio", True, None): ("a temperatura mínima descer abaixo do limite vermelho local dois dias "
+                           "seguidos"),
+    ("neve", False, None): ("a neve em 24 horas chegar a 6 cm abaixo dos 1000 m, ou a mais em "
+                            "altitude"),
+    ("neve", True, None): ("a neve em 24 horas passar de 15 cm abaixo dos 1000 m, ou de mais em "
+                           "altitude"),
+}
+
+
+def criterio_capa(phen: str, vermelho: bool, code: str) -> str:
+    """O critério da legenda da capa para a área ``code``, sem parênteses."""
+    regiao = "acores" if code in _areas.AZORES else code
+    especial = _CAPA.get((phen, vermelho, regiao)) or _CAPA.get((phen, vermelho, None))
+    if especial:
+        return especial
+    return re.sub(r" \([^)]*\)$", "", (CRITERIO_VERMELHO if vermelho else CRITERIO)[phen])
+
 
 TITULO_PROB = {
     "vento": "Probabilidade de rajadas de 91 km/h ou mais",
