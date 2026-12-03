@@ -459,14 +459,25 @@ def plume(ev: dict, z: dict) -> bytes | None:
     return _fig_png(fig)
 
 
-def trend(ev: dict) -> bytes | None:
-    """Probability in the successive ENS runs (from the saved signals)."""
+def trend(ev: dict, social: bool = False) -> bytes | None:
+    """Probability in the successive ENS runs (from the saved signals).
+
+    ``social``: the near-square version for a phone (about 1080×972, no title, larger letters);
+    the slide of the publisher carries the title."""
     runs = sorted(p.name for p in RUNS_DIR.iterdir() if (p / "signals.json").exists()) if RUNS_DIR.exists() else []
     last = dt.datetime.fromisoformat(ev["last_run"]).strftime("%Y%m%d%H")
     runs = [r for r in runs if r <= last][-8:]
     if len(runs) < 2:
         return None
     codes = [c for c, a in ev["areas"].items() if a["status"] in ("laranja", "vermelho")][:5] or _top_areas(ev, 3)
+    principal = None
+    if social:      # the principal area (the one the cover names) always stays in the legend
+        pool = [c for c, a in ev["areas"].items() if a["status"] in ("laranja", "vermelho")] \
+            or list(ev["areas"])
+        chave = "p_r" if ev.get("level") == "vermelho" else "p_o"
+        principal = max(pool, key=lambda c: ev["areas"][c].get(chave) or 0.0, default=None)
+        if principal is not None and principal not in codes:
+            codes = codes + [principal]
     series = {c: ([], []) for c in codes}
     xs = []
     for r in runs:
@@ -478,20 +489,44 @@ def trend(ev: dict) -> bytes | None:
             pr = max((by_day.get(d, {}).get(c, {}).get("p_r", 0.0) for d in ev["days"]), default=0.0)
             series[c][0].append(100 * po)
             series[c][1].append(100 * pr)
-    fig = Figure(figsize=(11.5, 4.2), dpi=100, facecolor="white")
+    fs = 12 if social else None                       # None: the sizes the figure always had
+    fig = (Figure(figsize=(8, 7.2), dpi=135, facecolor="white") if social
+           else Figure(figsize=(11.5, 4.2), dpi=100, facecolor="white"))
     FigureCanvasAgg(fig)
     ax = fig.add_subplot(111)
     cols = ["#d62828", "#f77f00", "#1d3557", "#2a9d8f", "#6a4c93"]
+    if social:      # for the public: at most 6 legend entries (the top areas), no jargon
+        vermelho = {c: max(series[c][1]) >= 5 for c in codes}
+        keep = {principal} if principal in series else set()
+        n = sum(1 + vermelho[c] for c in keep)
+        for c in codes:
+            if c in keep:
+                continue
+            n += 1 + vermelho[c]
+            if keep and n > 6:
+                break
+            keep.add(c)
+        codes = [c for c in codes if c in keep]
     for i, c in enumerate(codes):
-        ax.plot(xs, series[c][0], "-o", color=cols[i % 5], lw=2, ms=5, label=f"{by_code()[c].name} (laranja)")
+        name = by_code()[c].name
+        ax.plot(xs, series[c][0], "-o", color=cols[i % 5], lw=2, ms=5,
+                label=name if social else f"{name} (laranja)")
         if max(series[c][1]) >= 5:
-            ax.plot(xs, series[c][1], "--", color=cols[i % 5], lw=1.3, label=f"{by_code()[c].name} (vermelho)")
-    ax.axhline(60, color="#888", lw=1, ls=":")
-    ax.text(xs[0], 61, " limiar de confirmação (60 %)", fontsize=8, color="#666", va="bottom")
+            ax.plot(xs, series[c][1], "--", color=cols[i % 5], lw=1.3, label=f"{name} (vermelho)")
+    if not social:
+        ax.axhline(60, color="#888", lw=1, ls=":")
+        ax.text(xs[0], 61, " limiar de confirmação (60 %)", fontsize=8, color="#666", va="bottom")
     ax.set_ylim(0, 102)
-    ax.set_ylabel("probabilidade (%)")
-    ax.set_xticks(xs, [f"{x.day} {x:%H}h" for x in xs], fontsize=9)
+    ax.set_ylabel("probabilidade (%)", fontsize=fs)
+    ax.set_xticks(xs, [f"{x.day} {x:%H}h" for x in xs], fontsize=fs or 9)
+    ax.tick_params(axis="y", labelsize=fs)
     ax.grid(alpha=0.3)
+    if social:                                        # legend below the axes, so it hides no line
+        n = len(ax.get_legend_handles_labels()[1])
+        ax.legend(fontsize=fs, loc="upper center", bbox_to_anchor=(0.5, -0.1),
+                  ncol=1 if n <= 2 else 2, frameon=False)
+        fig.tight_layout()
+        return _fig_png(fig)
     ax.legend(fontsize=8, loc="lower right", ncol=2)
     src = (f"análises sucessivas do {icon_name(ev_groups(ev))} (uma por run do ECMWF)" if ev["phen"] == "chuva1h"
            else "runs do ensemble do ECMWF")
@@ -645,6 +680,12 @@ async def models_panel(ev: dict, region_id: str) -> bytes | None:
     return _fig_png(fig)
 
 
+def synoptic_preset(ev: dict) -> str:
+    """The map preset of the synoptic figure of an event (the publisher's caption follows it)."""
+    return {"vento": "sfc_precip", "chuva": "sfc_precip", "mar": "sfc_precip", "chuva1h": "sfc_precip",
+            "trovoada": "cape", "neve": "t850", "nevoeiro": "clouds"}.get(ev["phen"], "t850")
+
+
 async def synoptic(ev: dict, z: dict) -> bytes | None:
     from ..maps.compose import build_job, preset_layers
     phen = ev["phen"]
@@ -664,10 +705,10 @@ async def synoptic(ev: dict, z: dict) -> bytes | None:
                 med = np.nanmedian(np.nanmax(s, -1), 1)
             enr = dt.datetime.fromisoformat(ev["last_run"])
             t_peak = enr + int(z[f"steps_{day.isoformat()}"][int(np.nanargmax(med))]) * H
-        preset, region = "sfc_precip", "nea"
+        region = "nea"
         if phen == "trovoada":              # CAPE, shear and 10 m wind at the time of the peak
             grp = by_code()[code].group
-            preset, region = "cape", ("iberia" if grp == "continente" else "nea")
+            region = "iberia" if grp == "continente" else "nea"
     elif phen == "neve":
         # middle of the 24 h with the most snow (median) in the most likely area; 850 hPa temperature
         from .snow import snow_points
@@ -680,14 +721,15 @@ async def synoptic(ev: dict, z: dict) -> bytes | None:
             w = int(np.nanargmax(np.nanmedian(s, 1)))
             enr = dt.datetime.fromisoformat(ev["last_run"])
             t_peak = enr + int(z[f"steps_{day.isoformat()}"][w]) * H - 9 * H
-        preset, region = "t850", "iberia"
+        region = "iberia"
     elif phen == "nevoeiro":                # the anticyclone and the low cloud at midday
         code = _top_areas(ev, 1)[0]
         t_peak = dt.datetime(day.year, day.month, day.day, 12)
-        preset, region = "clouds", ("iberia" if by_code()[code].group == "continente" else "nea")
+        region = "iberia" if by_code()[code].group == "continente" else "nea"
     else:
         t_peak = dt.datetime(day.year, day.month, day.day, 12)
-        preset, region = "t850", "iberia"
+        region = "iberia"
+    preset = synoptic_preset(ev)
     step = int(round((t_peak - run) / H / 3) * 3)
     if step not in steps:
         cands = [s for s in steps if s > 0]
