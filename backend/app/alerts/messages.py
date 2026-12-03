@@ -234,7 +234,8 @@ def event_text(ev: dict, kind: str, official: list[dict], why: list[str] | None 
                  f"<b>{fmt_days(ev['days'], True)}</b> · {where(ev)}"]
     else:                                            # every area went down to watch
         lines = [f"{P['icon']} <b>{head} · desceu para vigilância · {esc(P['name'])}</b>",
-                 f"<b>{fmt_days(ev['days'], True)}</b> · {where(ev, statuses=('vigilancia',))}"]
+                 f"<b>{fmt_days(ev['days'], True)}</b>"
+                 + (f" · {w}" if (w := where(ev, statuses=("vigilancia",))) else "")]
     if why and kind == "atualizacao":
         lines.append("<i>" + esc("; ".join(why)) + "</i>")
     lines += ["", f"<b>Probabilidade de chegar ao laranja</b> ({ens_label(phen, groups)}):"]
@@ -242,9 +243,10 @@ def event_text(ev: dict, kind: str, official: list[dict], why: list[str] | None 
     if watch:
         lines.append("Em vigilância: " + ", ".join(f"{esc(by_code()[c].name)} {pct(a['p_o'])}"
                                                    for c, a in watch[:8]))
-    lines += ["", f"<b>Valores previstos</b> ({value_what(phen)} na área):"]
     top = conf[:3] or sorted(watch, key=lambda x: -x[1]["p_o"])[:1]
-    lines += [_values_line(phen, c, a) for c, a in top]
+    if top:
+        lines += ["", f"<b>Valores previstos</b> ({value_what(phen)} na área):"]
+        lines += [_values_line(phen, c, a) for c, a in top]
     if phen == "neve":
         lines.append("<i>Neve estimada à altitude de cada faixa a partir da precipitação e da temperatura "
                      "(2 m e 850 hPa) dos modelos: a grelha de 0,25° não chega às serras.</i>")
@@ -263,8 +265,8 @@ def event_text(ev: dict, kind: str, official: list[dict], why: list[str] | None 
                      "trovoadas podem ser severas, não onde cai cada uma.</i>")
     c0, a0 = (conf[0] if conf else
               max(watch, key=lambda x: x[1]["p_o"]) if watch else (None, None))
-    lines += ["", "<b>Porquê esta certeza</b>"]
     if a0 is not None:
+        lines += ["", "<b>Porquê esta certeza</b>"]
         prev = a0.get("prev_p_o")
         nd = len(a0.get("det", {}))
         sup = sum(1 for x in a0.get("det", {}).values() if x.get("near"))

@@ -49,3 +49,12 @@ def test_evento_confirmado_cabecalho_inalterado():
     ev = _fog_event({"GDA": a}, level="laranja")
     txt = M.event_text(ev, "atualizacao", [])
     assert txt.split("\n")[0] == "🌫️ <b>ATUALIZAÇÃO LARANJA · Nevoeiro persistente</b>"
+
+
+def test_atualizacao_sem_areas():
+    ev = _fog_event({})
+    txt = M.event_text(ev, "atualizacao", [_yellow("GDA")])
+    lines = txt.split("\n")
+    assert "Valores previstos" not in txt and "Porquê esta certeza" not in txt
+    assert not lines[1].rstrip().endswith("·")
+    assert "IPMA:" in txt
