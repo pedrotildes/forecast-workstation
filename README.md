@@ -474,7 +474,9 @@ há **certeza grande** de chegar ao nível laranja ou vermelho dos critérios do
   diz-o uma vez e a Forecast comporta-se como antes. No Telegram dos avisos, `/proposta` prepara
   já uma proposta completa para cada situação ativa; na linha de comandos, `proposta <evento>`
   faz a da situação desse evento (com `--sem-envio`, só um rascunho em
-  `alerts/social_rascunhos/`, para rever).
+  `alerts/social_rascunhos/`, para rever), e `proposta --todas --sem-envio` mostra, em rascunhos,
+  o que o motor entregaria no fim de um ciclo (sem forçar, mesmo desligado). Com o serviço a
+  correr, `agora` e `proposta` só com `--sem-envio`.
 
 ```bash
 cd backend
@@ -483,6 +485,7 @@ cd backend
 ../.venv/bin/python -m app.alerts agora --sem-envio   # um ciclo já, a mostrar o que enviaria
 ../.venv/bin/python -m app.alerts estado
 ../.venv/bin/python -m app.alerts proposta nevoeiro-20261201 --sem-envio   # rascunho isoline.earth
+../.venv/bin/python -m app.alerts proposta --todas --sem-envio   # ensaio do motor (só rascunhos)
 ../.venv/bin/python -m app.alerts remover      # tira o agente
 ```
 

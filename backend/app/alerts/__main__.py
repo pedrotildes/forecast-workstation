@@ -6,6 +6,7 @@
     python -m app.alerts estado          # events in progress
     python -m app.alerts verificar       # verify the past days now (prints, sends nothing)
     python -m app.alerts proposta <evento> [--sem-envio]   # isoline.earth proposal now
+    python -m app.alerts proposta --todas --sem-envio   # dry run: what the engine would deliver
     python -m app.alerts teste           # test message to the phone
     python -m app.alerts instalar | remover    # login agent (macOS launchd)
 
@@ -429,14 +430,27 @@ def remove_agent() -> None:
 
 def proposta_cli(args: list[str]) -> None:
     """``proposta <evento> [--sem-envio]``: the proposal of that event's situation, now; with
-    --sem-envio only a draft folder in RASCUNHOS (the publisher's inbox is not needed)."""
+    --sem-envio only a draft folder in RASCUNHOS (the publisher's inbox is not needed).
+    ``proposta --todas --sem-envio``: a dry run of what the engine would deliver at the end of a
+    cycle (not forced, whether or not social.ativo is on), as drafts in RASCUNHOS; it reads
+    social_entregues.json and publicadas.json but writes neither, nor the inbox."""
     evento = next((a for a in args if not a.startswith("--")), None)
-    if not evento:
-        print("uso: python -m app.alerts proposta <evento> [--sem-envio]")
-        return
     sem_envio = "--sem-envio" in args
+    todas = "--todas" in args
+    if not evento and not (todas and sem_envio):
+        print("uso: python -m app.alerts proposta <evento> [--sem-envio]\n"
+              "     python -m app.alerts proposta --todas --sem-envio   (ensaio: só rascunhos)")
+        return
     if motor is None:
         print(f"parte social indisponível ({_SOCIAL_ERRO})")
+        return
+    if not evento:
+        ids = asyncio.run(motor.passo(events.load_state(), events.load_config(), log,
+                                      forcar=False, destino=RASCUNHOS))
+        for i in ids:
+            print(RASCUNHOS / i)
+        if not ids:
+            print("o motor não entregaria nada agora (o motivo, se houver, está no registo acima)")
         return
     cfg = events.load_config()
     if not sem_envio and motor.ativo(cfg, print) is None:

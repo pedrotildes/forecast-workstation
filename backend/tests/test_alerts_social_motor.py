@@ -789,6 +789,42 @@ def test_comando_proposta_linha(amb, servico, monkeypatch, capsys):
     assert servico.chamadas[-1] == {"forcar": "nevoeiro-20261201", "destino": None}
 
 
+def test_comando_proposta_todas_sem_envio(amb, servico, monkeypatch, capsys):
+    """I7: «proposta --todas --sem-envio» é o ensaio do que o motor faria no ciclo: sem forçar,
+    para os rascunhos, mesmo com a parte social desligada (não toca na caixa nem no registo)."""
+    async def passo(st, cfg, log, agora=None, forcar=False, destino=None):
+        servico.chamadas.append({"forcar": forcar, "destino": destino})
+        return [ID1]
+
+    monkeypatch.setattr(motor, "passo", passo)
+    amb.cfg["social"]["ativo"] = False
+    svc.main(["proposta", "--todas", "--sem-envio"])
+    assert servico.chamadas == [{"forcar": False, "destino": svc.RASCUNHOS}]
+    assert str(svc.RASCUNHOS / ID1) in capsys.readouterr().out
+    svc.main(["proposta", "--todas"])                    # só como ensaio
+    assert len(servico.chamadas) == 1
+    assert "--sem-envio" in capsys.readouterr().out
+    assert "--todas --sem-envio" in svc.__doc__
+
+
+def test_ensaio_mostra_o_que_o_motor_faria(amb):
+    """I7: o ensaio sem forçar dá o mesmo que o ciclo daria (nada, se nada mudou; a atualização,
+    se mudou) e não grava nada em social_entregues.json nem na caixa."""
+    ev, of = _3dez()
+    _passo(amb, _st([ev], of))
+    _publica(amb, ID1)
+    antes = situacoes.ENTREGUES.read_text(encoding="utf-8")
+    rascunhos = amb.tmp / "rascunhos"
+    tarde = AGORA + dt.timedelta(hours=12)
+    assert _passo(amb, _st([ev], of), agora=tarde, destino=rascunhos) == []
+    ev2 = copy.deepcopy(ev)
+    ev2["areas"]["GDA"]["p_o"] = 0.85
+    [pid] = _passo(amb, _st([ev2], of), agora=tarde, destino=rascunhos)
+    assert ".atualizacao.2" in pid and _pastas(rascunhos) == [pid]
+    assert situacoes.ENTREGUES.read_text(encoding="utf-8") == antes
+    assert _pastas(amb.caixa) == [ID1]
+
+
 def test_social_que_nao_acaba_solta_o_cadeado(amb, servico, monkeypatch):
     monkeypatch.setattr(svc, "SOCIAL_TIMEOUT_S", 0.1)
 
