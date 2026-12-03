@@ -1,6 +1,6 @@
 # Avisos como fonte da isoline.earth — desenho
 
-Data: 2026-12-03 · Estado: proposta para aprovação · Primeira fonte do publicador da
+Data: 2026-12-03 · Estado: aprovado pelo Pedro a 2026-12-03 · Primeira fonte do publicador da
 isoline.earth. O publicador tem desenho próprio:
 `~/Projetos/Isoline/docs/superpowers/specs/2026-12-03-publicador-design.md`
 
