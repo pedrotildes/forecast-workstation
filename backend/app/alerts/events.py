@@ -48,6 +48,7 @@ DEFAULTS = {
                   "trovoada": 2, "nevoeiro": 4},
     "quiet_hours": [23, 8],                 # Lisbon time: alerts arrive silently (red ones ring)
     "ipma_levels": ["orange", "red"],       # official IPMA warnings that are relayed
+    "social": {"ativo": False, "caixa": "~/Library/Application Support/Isoline/caixa"},
 }
 _RANK = {None: 0, "vigilancia": 1, "laranja": 2, "vermelho": 3}
 
