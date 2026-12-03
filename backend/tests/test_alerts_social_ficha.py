@@ -90,6 +90,54 @@ def test_trend_social_tamanho(tmp_path, monkeypatch):
     assert _tamanho(figures.trend(ev, social=False)) == (1150, 420)
 
 
+def _tendencia(tmp_path, monkeypatch, social):
+    """A figura (matplotlib) da tendência de um vento vermelho em seis distritos."""
+    nomes = ["Porto", "Braga", "Viana do Castelo", "Aveiro", "Coimbra", "Leiria"]
+    ev = evento("vento", [dia(7)], {n: 0.9 - 0.05 * i for i, n in enumerate(nomes)}, "vermelho")
+    ev["last_run"] = "2026-12-06T12:00:00"
+    for run, k in (("2026120600", 0.8), ("2026120612", 1.0)):
+        d = tmp_path / "runs" / run
+        d.mkdir(parents=True)
+        sig = {"signals": {"vento": {dia(7): {c: {"p_o": k * a["p_o"], "p_r": k * 0.3}
+                                                for c, a in ev["areas"].items()}}}}
+        (d / "signals.json").write_text(json.dumps(sig))
+    monkeypatch.setattr(figures, "RUNS_DIR", tmp_path / "runs")
+    figs, real = [], figures._fig_png
+    monkeypatch.setattr(figures, "_fig_png", lambda fig: figs.append(fig) or real(fig))
+    png = figures.trend(ev, social=social)
+    return figs[-1], png
+
+
+def test_trend_social_sem_jargao(tmp_path, monkeypatch):
+    """M8: a tendência para as redes não mostra o limiar de confirmação (60 %), não chama
+    «(laranja)» às áreas (só «(vermelho)» à série tracejada do vermelho) e a legenda tem no
+    máximo 2 colunas e 6 entradas, sem esmagar o gráfico."""
+    fig, png = _tendencia(tmp_path, monkeypatch, social=True)
+    ax = fig.axes[0]
+    assert not any("limiar" in t.get_text() for t in ax.texts)
+    assert not [ln for ln in ax.lines if set(ln.get_ydata()) == {60}]
+    leg = ax.get_legend()
+    rotulos = [t.get_text() for t in leg.get_texts()]
+    assert 1 <= len(rotulos) <= 6 and getattr(leg, "_ncols", getattr(leg, "_ncol", 9)) <= 2
+    assert not any("laranja" in r for r in rotulos)
+    tracejadas = {ln.get_label() for ln in ax.lines if ln.get_linestyle() == "--"}
+    assert tracejadas and all(r.endswith(" (vermelho)") for r in tracejadas)
+    assert all(r.endswith(" (vermelho)") == (r in tracejadas) for r in rotulos)
+    assert ax.get_position().height >= 0.55
+    l, a = _tamanho(png)
+    assert 1070 <= l <= 1090 and 900 <= a <= 1100
+
+
+def test_trend_telegram_igual(tmp_path, monkeypatch):
+    """A figura do Telegram fica como estava (limiar, «(laranja)», até 5 áreas)."""
+    fig, png = _tendencia(tmp_path, monkeypatch, social=False)
+    ax = fig.axes[0]
+    assert any(t.get_text() == " limiar de confirmação (60 %)" for t in ax.texts)
+    rotulos = [t.get_text() for t in ax.get_legend().get_texts()]
+    assert len(rotulos) == 10 and rotulos[0] == "Porto (laranja)"
+    assert _tamanho(png) == (1150, 420)
+
+
 def test_synoptic_preset():
     assert figures.synoptic_preset({"phen": "nevoeiro"}) == "clouds"
     assert figures.synoptic_preset({"phen": "vento"}) == "sfc_precip"

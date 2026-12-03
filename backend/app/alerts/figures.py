@@ -487,19 +487,33 @@ def trend(ev: dict, social: bool = False) -> bytes | None:
     FigureCanvasAgg(fig)
     ax = fig.add_subplot(111)
     cols = ["#d62828", "#f77f00", "#1d3557", "#2a9d8f", "#6a4c93"]
+    if social:      # for the public: at most 6 legend entries (the top areas), no jargon
+        vermelho = {c: max(series[c][1]) >= 5 for c in codes}
+        keep, n = [], 0
+        for c in codes:
+            n += 1 + vermelho[c]
+            if keep and n > 6:
+                break
+            keep.append(c)
+        codes = keep
     for i, c in enumerate(codes):
-        ax.plot(xs, series[c][0], "-o", color=cols[i % 5], lw=2, ms=5, label=f"{by_code()[c].name} (laranja)")
+        name = by_code()[c].name
+        ax.plot(xs, series[c][0], "-o", color=cols[i % 5], lw=2, ms=5,
+                label=name if social else f"{name} (laranja)")
         if max(series[c][1]) >= 5:
-            ax.plot(xs, series[c][1], "--", color=cols[i % 5], lw=1.3, label=f"{by_code()[c].name} (vermelho)")
-    ax.axhline(60, color="#888", lw=1, ls=":")
-    ax.text(xs[0], 61, " limiar de confirmação (60 %)", fontsize=fs or 8, color="#666", va="bottom")
+            ax.plot(xs, series[c][1], "--", color=cols[i % 5], lw=1.3, label=f"{name} (vermelho)")
+    if not social:
+        ax.axhline(60, color="#888", lw=1, ls=":")
+        ax.text(xs[0], 61, " limiar de confirmação (60 %)", fontsize=8, color="#666", va="bottom")
     ax.set_ylim(0, 102)
     ax.set_ylabel("probabilidade (%)", fontsize=fs)
     ax.set_xticks(xs, [f"{x.day} {x:%H}h" for x in xs], fontsize=fs or 9)
     ax.tick_params(axis="y", labelsize=fs)
     ax.grid(alpha=0.3)
     if social:                                        # legend below the axes, so it hides no line
-        ax.legend(fontsize=fs, loc="upper center", bbox_to_anchor=(0.5, -0.1), ncol=1, frameon=False)
+        n = len(ax.get_legend_handles_labels()[1])
+        ax.legend(fontsize=fs, loc="upper center", bbox_to_anchor=(0.5, -0.1),
+                  ncol=1 if n <= 2 else 2, frameon=False)
         fig.tight_layout()
         return _fig_png(fig)
     ax.legend(fontsize=8, loc="lower right", ncol=2)
