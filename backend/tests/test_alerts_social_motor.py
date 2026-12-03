@@ -181,6 +181,70 @@ def test_areas_que_trocam_de_lugar_nao_atualizam(amb):
     assert _passo(amb, _st([ev2]), agora=dt.datetime(2026, 12, 5, 20, 30, tzinfo=UTC)) == []
 
 
+def _h(d, h):
+    return dt.datetime(2026, 12, d, h, 30, tzinfo=UTC)
+
+
+def test_o_dia_que_passa_nao_e_atualizacao(amb):
+    """I2: a run das 12 UTC analisa a partir do dia seguinte; o dia em curso sair dos dias do
+    evento não é uma mudança da previsão (sonda_dias)."""
+    ev = evento("chuva", [dia(7), dia(8), dia(9)], {"Lisboa": 0.75}, "laranja", eid="chuva-7")
+    ev["last_run"] = "2026-12-07T00:00:00"
+    [pid] = _passo(amb, _st([ev]), agora=_h(7, 8))
+    _publica(amb, pid, "2026-12-07T09:00:00Z")
+    e2 = copy.deepcopy(ev)
+    e2["days"], e2["last_run"] = [dia(8), dia(9)], "2026-12-07T12:00:00"
+    for a in e2["areas"].values():
+        a.update(days=[dia(8), dia(9)], conf_days=[dia(8), dia(9)], peak_day=dia(8))
+    assert _passo(amb, _st([e2]), agora=_h(7, 20)) == []
+    assert _passo(amb, _st([e2]), agora=_h(8, 0)) == []
+
+
+def test_area_e_pico_de_um_dia_que_passou(amb):
+    """I2: Faro confirmado só a 7 (e o número publicado é o de Faro a 7); a 7 às 12 UTC fica
+    Lisboa, a 8, com o que já tinha: nada mudou para os dias que vêm."""
+    ev = evento("vento", [dia(7), dia(8)], {"Faro": 0.8, "Lisboa": 0.7}, "laranja", eid="v")
+    ev["areas"]["FAR"].update(days=[dia(7)], conf_days=[dia(7)], peak_day=dia(7))
+    ev["areas"]["LSB"].update(days=[dia(8)], conf_days=[dia(8)], peak_day=dia(8))
+    ev["last_run"] = "2026-12-07T00:00:00"
+    [pid] = _passo(amb, _st([ev]), agora=_h(7, 8))
+    _publica(amb, pid, "2026-12-07T09:00:00Z")
+    e2 = copy.deepcopy(ev)
+    e2["days"], e2["last_run"] = [dia(8)], "2026-12-07T12:00:00"
+    del e2["areas"]["FAR"]
+    assert _passo(amb, _st([e2]), agora=_h(7, 20)) == []
+    # uma subida a sério continua a contar
+    e2["areas"]["LSB"]["p_o"] = 0.97
+    [pid] = _passo(amb, _st([e2]), agora=_h(7, 21))
+    t = _proposta(amb.caixa, pid)["texto"]
+    assert ".atualizacao." in pid
+    assert "período previsto" not in t and "Faro" not in t.split("\n\n")[2]
+
+
+def test_fenomeno_que_termina_nao_saiu(amb):
+    """I2: temporal publicado (vento a 7, chuva de 7 a 9); a 8 o vento termina: não é uma
+    atualização e, quando houver uma, não diz que o vento «saiu da previsão» (sondas, 3)."""
+    v = evento("vento", [dia(7)], {"Faro": 0.80}, "laranja", eid="vento-3")
+    c = evento("chuva", [dia(7), dia(8), dia(9)], {"Lisboa": 0.75}, "laranja", eid="chuva-3")
+    for e in (v, c):
+        e["last_run"] = "2026-12-06T00:00:00"
+    [pid] = _passo(amb, _st([v, c]), agora=_h(6, 8))
+    _publica(amb, pid, "2026-12-06T09:00:00Z")
+    serie = _proposta(amb.caixa, pid)["serie"]
+    v2 = dict(copy.deepcopy(v), status="terminado")
+    c2 = copy.deepcopy(c)
+    c2["days"], c2["last_run"] = [dia(8), dia(9)], "2026-12-08T00:00:00"
+    c2["areas"]["LSB"].update(days=[dia(8), dia(9)], conf_days=[dia(8), dia(9)], peak_day=dia(8))
+    assert _passo(amb, _st([v2, c2]), agora=_h(8, 8)) == []
+    # o evento que terminou continua na série (para a verificação)
+    assert _registo()["situacoes"][serie]["eventos"] == ["chuva-3", "vento-3"]
+    c2["areas"]["LSB"]["p_o"] = 0.95
+    [pid] = _passo(amb, _st([v2, c2]), agora=_h(8, 9))
+    t = _proposta(amb.caixa, pid)["texto"]
+    assert "a probabilidade em Lisboa passou de 75 % para 95 %" in t
+    assert "saiu" not in t and "período previsto" not in t
+
+
 def test_recusada_nao_volta_sem_mudanca(amb):
     """Sem publicação: o Pedro recusou (ou deixou expirar); o mesmo estado não dá nada novo."""
     ev, of = _3dez()
@@ -226,6 +290,98 @@ def test_renovacao_por_ipma(amb):
     assert p["renovacao"] is True
     assert "aviso amarelo de nevoeiro" in p["capa"]["nota"]
     assert _passo(amb, _st([ev], of)) == []
+
+
+def test_atualizacao_pendente_sem_razao_retira(amb):
+    """I5: publicado 64 %, atualização pendente a 85 %, agora 66 %: a razão da atualização
+    desapareceu (face ao publicado não há mudança); retira-se essa atualização em vez de a
+    renovar (sondas, 4). A marca fica nessa entrega, não na série."""
+    ev, of = _3dez()
+    _passo(amb, _st([ev], of))
+    _publica(amb, ID1)
+    e85 = copy.deepcopy(ev)
+    e85["areas"]["GDA"]["p_o"] = 0.85
+    [atu] = _passo(amb, _st([e85], of), agora=AGORA + dt.timedelta(hours=1))
+    assert ".atualizacao.2" in atu
+    e66 = copy.deepcopy(ev)
+    e66["areas"]["GDA"]["p_o"] = 0.66
+    [r] = _passo(amb, _st([e66], of), agora=AGORA + dt.timedelta(hours=2))
+    assert ".retirar." in r
+    assert _proposta(amb.caixa, r)["motivo"] == motor.MOTIVO_VOLTOU
+    sit = _registo()["situacoes"][SERIE]
+    assert sit["entregas"][-1]["id"] == atu and sit["entregas"][-1]["retirada"] is True
+    assert sit["retirada"] is False
+    assert _passo(amb, _st([e66], of), agora=AGORA + dt.timedelta(hours=3)) == []
+    # se a previsão voltar a subir, há outra atualização (a retirada não a bloqueia)
+    [atu3] = _passo(amb, _st([e85], of), agora=AGORA + dt.timedelta(hours=4))
+    assert ".atualizacao.3" in atu3
+    p = _proposta(amb.caixa, atu3)
+    assert p["renovacao"] is False and "passou de 64 % para 85 %" in p["texto"]
+
+
+def test_retirada_de_uma_entrega_nao_impede_a_da_serie(amb):
+    """I5: depois de retirar uma atualização sem razão, uma proposta pendente posterior ainda
+    se retira quando a série acaba (a marca não é a da série)."""
+    ev, of = _3dez()
+    _passo(amb, _st([ev], of))
+    _publica(amb, ID1)
+    e85 = copy.deepcopy(ev)
+    e85["areas"]["GDA"]["p_o"] = 0.85
+    _passo(amb, _st([e85], of), agora=AGORA + dt.timedelta(hours=1))
+    [r1] = _passo(amb, _st([ev], of), agora=AGORA + dt.timedelta(hours=2))   # retira
+    import shutil
+    shutil.rmtree(amb.caixa / r1)   # o publicador já o leu (o nome do pedido é ao segundo)
+    _passo(amb, _st([e85], of), agora=AGORA + dt.timedelta(hours=3))         # nova pendente
+    fim = copy.deepcopy(e85)
+    fim["status"] = "terminado"
+    [r] = _passo(amb, _st([fim], of), agora=AGORA + dt.timedelta(hours=4))
+    assert ".retirar." in r and _proposta(amb.caixa, r)["motivo"] == motor.MOTIVO_PASSOU
+
+
+def _publica_com_registo(amb, pid, registo, quando="2026-12-03T08:41:00Z") -> None:
+    p = _proposta(amb.caixa, pid)
+    _publicadas(amb, p["serie"], [{"id": pid, "origem": "forecast-avisos", "quando": quando,
+                                  "registo": registo}])
+
+
+@pytest.mark.parametrize("registo", [{}, {"principal": "nevoeiro"}, [], ["x"], "x",
+                                     {"fenomenos": []}, {"fenomenos": {"nevoeiro": 3}},
+                                     {"fenomenos": {"nevoeiro": {"numero": "64 %"}}}])
+def test_registo_publicado_inutilizavel_compara_com_a_entrega(amb, registo):
+    """I6: um registo publicado sem ``fenomenos`` utilizáveis (ou que nem é um objeto) não faz
+    de cada fenómeno um «entrou» nem rebenta a série: compara-se com a entrega publicada."""
+    ev, of = _3dez()
+    _passo(amb, _st([ev], of))
+    _publica_com_registo(amb, ID1, registo)
+    tarde = AGORA + dt.timedelta(hours=12)
+    assert _passo(amb, _st([ev], of), agora=tarde) == []
+    assert not any("isoline: situacao" in m for m in amb.logs), amb.logs
+    ev2 = copy.deepcopy(ev)
+    ev2["areas"]["GDA"]["p_o"] = 0.80
+    [pid] = _passo(amb, _st([ev2], of), agora=tarde)
+    t = _proposta(amb.caixa, pid)["texto"]
+    assert ".atualizacao.2" in pid and "a probabilidade na Guarda passou de 64 % para 80 %" in t
+    assert "entrou na previsão" not in t
+    # o cancelamento também se compara com a entrega
+    [pid] = _passo(amb, _st([_cancelado(ev2)], of), agora=tarde + dt.timedelta(hours=1))
+    assert "desceu de 64 % para menos de 20 %" in _proposta(amb.caixa, pid)["texto"]
+
+
+def test_registo_inutilizavel_sem_entregas_nao_entrega(amb):
+    """I6: sem registo utilizável e sem nenhuma entrega na série, não há com que comparar: não
+    se entrega nada e o registo do serviço di-lo uma vez."""
+    ev, of = _3dez()
+    _manual(amb, ev, of)
+    d = json.loads((amb.base / "publicadas.json").read_text(encoding="utf-8"))
+    d["series"][SERIE][0]["registo"] = {"nota": "publicada à mão"}
+    (amb.base / "publicadas.json").write_text(json.dumps(d), encoding="utf-8")
+    for h in (0, 1):
+        assert _passo(amb, _st([ev], of), agora=AGORA + dt.timedelta(hours=h)) == []
+    for h in (2, 3):
+        assert _passo(amb, _st([_cancelado(ev)], of), agora=AGORA + dt.timedelta(hours=h)) == []
+    assert _pastas(amb.caixa) == []
+    avisos = [m for m in amb.logs if "registo" in m and SERIE in m]
+    assert len(avisos) == 1, amb.logs
 
 
 def _cancelado(ev):

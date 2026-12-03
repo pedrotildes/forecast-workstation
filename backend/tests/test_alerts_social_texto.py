@@ -565,6 +565,29 @@ def test_atualizacao_nivel_e_dias():
     _regras(t)
 
 
+def test_atualizacao_o_tempo_que_passa_nao_conta():
+    """I2: com a referência vista a partir do primeiro dia da run (escolha.recortar), o dia
+    que passou não é «o período previsto passou a ser…», o fenómeno que terminou não «saiu»,
+    e um número de um dia que passou não «desceu»."""
+    v = evento("vento", [dia(7)], {"Faro": 0.8}, "laranja", eid="v")
+    c = evento("chuva", [dia(7), dia(8), dia(9)], {"Lisboa": 0.75}, "laranja", eid="c")
+    ref = escolha.resumo_situacao([v, c], [])
+    c2 = evento("chuva", [dia(8), dia(9)], {"Lisboa": 0.95}, "laranja", eid="c")
+    cur = escolha.resumo_situacao([c2], [])
+    t = texto.texto([c2], "atualizacao", [], ref=escolha.recortar(ref, dia(8), cur, {"v"}))
+    assert "a probabilidade em Lisboa passou de 75 % para 95 %" in t
+    assert "período previsto" not in t and "saiu" not in t
+    _regras(t)
+    # o número publicado era o do dia que passou (pico a 7): a 8, mais baixo, não «desceu»
+    c["areas"]["LSB"]["peak_day"] = dia(7)
+    ref = escolha.resumo_situacao([c], [])
+    c3 = evento("chuva", [dia(8), dia(9)], {"Lisboa": 0.5}, None, eid="c")
+    t = texto.texto([c3], "atualizacao", [],
+                    ref=escolha.recortar(ref, dia(8), escolha.resumo_situacao([c3], [])))
+    assert "desceu" not in t and "75 %" not in t
+    assert "a previsão já não confirma o nível laranja para a chuva forte" in t
+
+
 def test_atualizacao_cinco_pontos():
     ev, of = _3dez()
     ref = escolha.resumo_situacao([ev], of)

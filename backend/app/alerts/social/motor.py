@@ -10,8 +10,13 @@ publicador, no máximo, uma coisa por série:
   - uma mudança que pede nova proposta (15 pontos, nível, áreas, dias, fenómenos) face à
     referência (a última publicação ou, sem ela, a última entrega) **e** face à última entrega:
     ``atualizacao`` (com publicação) ou ``completa`` (sem ela);
+  - uma atualização pendente cuja razão desapareceu (face à publicação já não há mudança que
+    peça nova proposta): um pedido ``retirar``, marcado nessa entrega;
   - senão, com a última entrega pendente (não publicada, ainda válida) e uma mudança de 5
     pontos, de área principal ou da frase do IPMA: a mesma forma com ``renovacao: true``;
+  - as comparações com a referência são só do que ainda vem (``escolha.recortar``): os dias
+    que passaram, as áreas e o número de um dia que passou e os fenómenos cujo evento terminou
+    não contam como mudança; um registo publicado inutilizável dá lugar à entrega publicada;
 - **sem eventos confirmados** (todos ``cancelado`` ou ``terminado``):
   - com publicação e os eventos notificados já verificados (``ev["verif"]``, avaliado pelo
     estado) e os registos dos dias em ``verify.DAYS_DIR``: ``verificacao``;
@@ -30,7 +35,7 @@ import re
 import shutil
 from pathlib import Path
 
-from .. import isoline_caixa, verify
+from .. import events, isoline_caixa, verify
 from . import escolha, ficha, situacoes, texto
 
 ORIGEM = "forecast-avisos"
@@ -39,6 +44,7 @@ LIMIAR_NOVA = escolha.LIMIAR_NOVA            # 15 pontos: nova proposta
 LIMIAR_RENOVACAO = 0.05                      # 5 pontos: renovação da pendente
 MOTIVO_CANCELADO = "a previsão deixou de mostrar o evento"
 MOTIVO_PASSOU = "o dia já passou"
+MOTIVO_VOLTOU = "a previsão voltou ao que já foi publicado"
 _PENDENTES = ("completa", "atualizacao")     # as formas que se renovam e se retiram
 _FIM = ("cancelado", "terminado")
 _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
@@ -125,6 +131,8 @@ class _Motor:
         self.eventos = [e for e in (st.get("events") or []) if isinstance(e, dict) and e.get("id")]
         self.por_id = {e["id"]: e for e in self.eventos}
         self.oficiais = list((st.get("ipma") or {}).get("active") or [])
+        self.runs = [r for r in (st.get("runs") or []) if isinstance(r, str)]
+        self.terminados = {e["id"] for e in self.eventos if e.get("status") == "terminado"}
         self.registo = situacoes.carregar()
         self.sits: dict = self.registo["situacoes"]
         self._pub: dict[str, list[dict]] = {}
@@ -136,6 +144,39 @@ class _Motor:
                                 if isinstance(p, dict)]
         return self._pub[serie]
 
+    def referencia(self, serie: str, pub: list[dict],
+                   entregas: list[dict]) -> tuple[bool, dict | None]:
+        """``(ok, ref)``: o registo da última publicação, verificado uma vez
+        (``escolha.registo_valido``) e usado tal e qual no texto e na ficha. Sem publicação,
+        ``(True, None)``. Um registo inutilizável (uma publicação registada à mão, um formato
+        antigo) dá o resumo da entrega que foi publicada ou, sem ela, o da última entrega; sem
+        nenhuma, ``(False, None)``: não há com que comparar, e o registo do serviço di-lo uma
+        vez."""
+        if not pub:
+            return True, None
+        reg = pub[-1].get("registo")
+        if escolha.registo_valido(reg):
+            return True, reg
+        publicada = next((e for e in entregas if e.get("id") == pub[-1].get("id")), None)
+        for e in ([publicada] if publicada else []) + entregas[::-1]:
+            if isinstance(e.get("resumo"), dict) and e["resumo"].get("fenomenos"):
+                return True, e["resumo"]
+        _uma_vez(self.log, f"registo:{serie}",
+                 f"isoline: {serie}: o registo da última publicação não tem os fenómenos e não "
+                 "há entregas com que comparar; sem propostas nesta série")
+        return False, None
+
+    def desde(self, evs: list[dict]) -> str:
+        """O primeiro dia (ISO) da run mais recente: os dias antes dele já passaram (a run das 12
+        UTC analisa a partir do dia seguinte)."""
+        ts = []
+        for r in self.runs + [e.get("last_run") for e in evs]:
+            try:
+                ts.append(dt.datetime.fromisoformat(str(r)).replace(tzinfo=None))
+            except ValueError:
+                continue
+        return events.first_day_of(max(ts)).isoformat() if ts else ""
+
     def guardar(self) -> None:
         if self.gravar:
             situacoes.guardar(self.registo)
@@ -143,7 +184,7 @@ class _Motor:
     def pendente(self, ult: dict | None, pub: list[dict]) -> bool:
         """A última entrega ainda pode sair: proposta (não cancelamento nem verificação), não
         publicada e dentro do ``valida_ate``."""
-        if not ult or ult.get("forma") not in _PENDENTES:
+        if not ult or ult.get("forma") not in _PENDENTES or ult.get("retirada"):
             return False
         if ult.get("id") in {p.get("id") for p in pub}:
             return False
@@ -158,8 +199,12 @@ class _Motor:
             sit = self.sits.setdefault(serie, {"eventos": [], "dias": [], "entregas": [],
                                                "cancelamento": False, "verificacao": False,
                                                "retirada": False})
-            sit["eventos"] = list(ids)
-            sit["dias"] = sorted({d for i in ids for d in self.por_id[i].get("days", [])})
+            # os eventos que acabaram ficam na série (a verificação é de todos)
+            acabados = [i for i in sit.get("eventos") or [] if i not in ids
+                        and (self.por_id.get(i) or {}).get("status") in _FIM]
+            sit["eventos"] = list(ids) + acabados
+            sit["dias"] = sorted({d for i in sit["eventos"]
+                                  for d in self.por_id[i].get("days", [])})
         if json.dumps(self.sits, sort_keys=True, default=str) != antes:
             self.guardar()
 
@@ -199,15 +244,31 @@ class _Motor:
         pub = self.pub(serie)
         entregas = sit.get("entregas") or []
         ult = entregas[-1] if entregas else None
-        ref_pub = (pub[-1].get("registo") or {}) if pub else None
+        ok, ref_pub = self.referencia(serie, pub, entregas)
+        if not ok:
+            return []
+        # o tempo a passar não é uma mudança: compara-se só o que ainda vem (escolha.recortar)
+        desde = self.desde(evs)
+        cur_r = escolha.recortar(cur, desde)
+
+        def muda(ref: dict, limiar: float) -> list:
+            return escolha.mudancas(escolha.recortar(ref, desde, cur, self.terminados), cur_r,
+                                    limiar)
+
         renovacao = False
         if forcado or (not pub and not ult):
             forma = "completa"
         else:
             ref = ref_pub if pub else (ult.get("resumo") or {})
-            if escolha.mudancas(ref, cur, LIMIAR_NOVA) and (
-                    ult is None or escolha.mudancas(ult.get("resumo") or {}, cur, LIMIAR_NOVA)):
+            razao = muda(ref, LIMIAR_NOVA)
+            if razao and (ult is None or ult.get("retirada")
+                          or muda(ult.get("resumo") or {}, LIMIAR_NOVA)):
                 forma = "atualizacao" if pub else "completa"
+            elif pub and not razao and self.pendente(ult, pub) \
+                    and ult.get("forma") == "atualizacao":
+                # face ao publicado já não há razão para a atualização pendente: retira-se
+                # (renová-la diria «Atualização» do que o público já viu)
+                return self.retirar_entrega(serie, ult)
             elif self.pendente(ult, pub) and escolha.mudancas(ult.get("resumo") or {}, cur,
                                                                 LIMIAR_RENOVACAO):
                 forma, renovacao = ult["forma"], True
@@ -215,7 +276,8 @@ class _Motor:
                     forma = "completa"
             else:
                 return []
-        return await self.entregar(serie, evs, forma, cur, ref=ref_pub, renovacao=renovacao)
+        ref_txt = escolha.recortar(ref_pub, desde, cur, self.terminados) if ref_pub else None
+        return await self.entregar(serie, evs, forma, cur, ref=ref_txt, renovacao=renovacao)
 
     # ---------------------------------------------------------------- situação que acabou
     async def terminada(self, serie: str, forcado: bool) -> list[str]:
@@ -231,7 +293,9 @@ class _Motor:
         entregas = sit.get("entregas") or []
         ult = entregas[-1] if entregas else None
         cancelados = all(e.get("status") == "cancelado" for e in evs)
-        ref_pub = (pub[-1].get("registo") or {}) if pub else None
+        ok, ref_pub = self.referencia(serie, pub, entregas)
+        if not ok:
+            return []
         # o registo leva os números da run mais recente (um evento cancelado: nenhum)
         resumo = escolha.na_ultima_run(escolha.resumo_situacao(evs, self.oficiais), evs)
         if pub:
@@ -260,6 +324,17 @@ class _Motor:
             self.log(f"isoline: {serie}: nada a propor (sem publicação, ou à espera da "
                      "verificação)")
         return []
+
+    def retirar_entrega(self, serie: str, ult: dict) -> list[str]:
+        """Pede ao publicador que retire a proposta pendente ``ult`` da série; a marca fica nessa
+        entrega (``pendente`` passa a falso), não na série, para que uma proposta posterior
+        ainda se possa retirar quando a série acabar."""
+        pasta = isoline_caixa.retirar(ORIGEM, serie, MOTIVO_VOLTOU, caixa=self.caixa)
+        if self.gravar:
+            ult["retirada"] = True
+            self.guardar()
+        self.log(f"isoline: retirar {serie} ({MOTIVO_VOLTOU})")
+        return [pasta.name]
 
     def verificavel(self, serie: str, evs: list[dict], pub: list[dict]) -> dict | None:
         """``{dia: registo do dia de verify}`` quando a verificação já se pode fazer: os eventos

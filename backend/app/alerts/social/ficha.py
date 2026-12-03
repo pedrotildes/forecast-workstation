@@ -173,8 +173,8 @@ def _baixou(r0: dict, r1: dict) -> bool:
     c0 = r0.get("cor") or "laranja"
     if c0 != r1.get("cor"):
         return r1.get("cor") != "vermelho"
-    if r0.get("numero") is None or r1.get("numero") is None:
-        return False
+    if r0.get("numero") is None or r1.get("numero") is None or r0.get("teto"):
+        return False                  # teto: o número publicado era o de um dia que passou
     return _pc(r1["numero"]) < _pc(r0["numero"])
 
 

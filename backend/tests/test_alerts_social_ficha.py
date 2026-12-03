@@ -271,6 +271,24 @@ def test_descida_do_vermelho_e_baixou(tmp_path):
     assert p["capa"]["cor"] == "laranja" and "baixou" not in p["capa"]["titulo"]
 
 
+def test_baixou_nao_conta_o_dia_que_passou(tmp_path):
+    """I2: o número publicado era o de um dia que já passou (escolha.recortar: teto); um
+    número mais baixo nos dias que ficam não é «a previsão baixou»."""
+    ev = evento("chuva", [dia(7), dia(8)], {"Lisboa": 0.8}, "laranja", eid="c")
+    ev["areas"]["LSB"]["peak_day"] = dia(7)
+    pub = escolha.resumo_situacao([ev], [])
+    agora = evento("chuva", [dia(8)], {"Lisboa": 0.55}, "laranja", eid="c")
+    resumo = escolha.resumo_situacao([agora], [])
+    ref = escolha.recortar(pub, dia(8), resumo)
+    p, _ = F.ficha([agora], "atualizacao", [], _figs(tmp_path, [agora]), "x", resumo, AGORA,
+                   ref=ref)
+    assert p["capa"]["cor"] == "laranja" and "baixou" not in p["capa"]["titulo"]
+    ref = escolha.recortar(pub, dia(7), resumo)                  # o dia 7 ainda vem: baixou
+    p, _ = F.ficha([agora], "atualizacao", [], _figs(tmp_path, [agora]), "x", resumo, AGORA,
+                   ref=ref)
+    assert p["capa"]["cor"] == "neutro"
+
+
 def test_vermelho_legenda_e_alts(tmp_path):
     """C2: num evento vermelho o número da capa é o do vermelho e a legenda diz o critério do
     vermelho; o mapa (probabilidade do laranja) cita a probabilidade do laranja; a tendência diz

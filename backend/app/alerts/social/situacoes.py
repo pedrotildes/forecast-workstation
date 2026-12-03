@@ -4,7 +4,8 @@ dão uma só série de publicações; e o registo (``social_entregues.json``) do
 Formato do registo::
 
     {"situacoes": {serie: {"eventos": [ids], "dias": [iso],
-                           "entregas": [{"id", "quando", "forma", "valida_ate", "resumo"}],
+                           "entregas": [{"id", "quando", "forma", "valida_ate", "resumo",
+                                         "retirada"?}],
                            "cancelamento": bool, "verificacao": bool, "retirada": bool}}}
 """
 from __future__ import annotations

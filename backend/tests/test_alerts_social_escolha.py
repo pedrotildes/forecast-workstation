@@ -181,6 +181,63 @@ def test_dois_eventos_do_mesmo_fenomeno_fica_o_mais_grave():
         assert escolha.resumo_situacao(evs, [])["fenomenos"]["vento"]["evento"] == "vento-v"
 
 
+def _dois_dias():
+    """Vento a 7 e 8 dez: Faro confirmado só a 7 (pico a 7), Lisboa confirmada a 8."""
+    ev = evento("vento", [dia(7), dia(8)], {"Faro": 0.8, "Lisboa": 0.7}, "laranja", eid="v")
+    ev["areas"]["FAR"].update(days=[dia(7)], conf_days=[dia(7)], peak_day=dia(7))
+    ev["areas"]["LSB"].update(days=[dia(8)], conf_days=[dia(8)], peak_day=dia(8))
+    return ev
+
+
+def test_resumo_guarda_pico_e_dias_das_confirmadas():
+    """I2: o registo diz em que dia está o número (``pico``) e os dias de cada área confirmada,
+    para se poder comparar só o que ainda vem."""
+    r = escolha.resumo_fenomeno(_dois_dias(), [])
+    assert r["area"] == "FAR" and r["pico"] == dia(7)
+    assert r["confirmadas"] == {"LSB": {"nivel": "laranja", "dias": [dia(8)]},
+                                "FAR": {"nivel": "laranja", "dias": [dia(7)]}}
+
+
+def test_recortar_o_tempo_que_passa():
+    """I2: visto a partir de 8 dez, o dia 7 já passou: sai dos dias, Faro (só a 7) sai das
+    confirmadas e o número publicado (o de Faro, a 7) passa a ser só um teto."""
+    ref = escolha.resumo_situacao([_dois_dias()], [])
+    r = escolha.recortar(ref, dia(8))["fenomenos"]["vento"]
+    assert r["dias"] == [dia(8)] and r["conf"] == ["LSB"] and r["nivel"] == "laranja"
+    assert r["teto"] is True and r["numero"] == 0.8
+    hoje = escolha.recortar(ref, dia(7))["fenomenos"]["vento"]
+    assert hoje["dias"] == [dia(7), dia(8)] and not hoje.get("teto")
+    # o que fica igual não é mudança; uma descida abaixo do teto também não
+    cur = escolha.resumo_situacao([evento("vento", [dia(8)], {"Lisboa": 0.6}, "laranja")], [])
+    assert escolha.mudancas(escolha.recortar(ref, dia(8), cur),
+                            escolha.recortar(cur, dia(8)), 0.15) == []
+    # uma subida acima do teto é
+    cur = escolha.resumo_situacao([evento("vento", [dia(8)], {"Lisboa": 0.97}, "laranja")], [])
+    m = escolha.mudancas(escolha.recortar(ref, dia(8), cur), escolha.recortar(cur, dia(8)), 0.15)
+    assert [(p, t) for p, t, _ in m] == [("vento", "numero")]
+
+
+def test_recortar_fenomeno_que_acabou():
+    """I2: um fenómeno cujo evento terminou, ou cujos dias passaram todos, não «saiu»."""
+    v = evento("vento", [dia(7)], {"Faro": 0.8}, "laranja", eid="v")
+    c = evento("chuva", [dia(7), dia(8)], {"Lisboa": 0.75}, "laranja", eid="c")
+    ref = escolha.resumo_situacao([v, c], [])
+    cur = escolha.resumo_situacao([evento("chuva", [dia(8)], {"Lisboa": 0.75}, "laranja",
+                                          eid="c")], [])
+    assert set(escolha.recortar(ref, dia(8), cur)["fenomenos"]) == {"chuva"}
+    assert set(escolha.recortar(ref, dia(7), cur, {"v"})["fenomenos"]) == {"chuva"}
+    # cancelado (ainda com dias por vir): saiu mesmo
+    assert set(escolha.recortar(ref, dia(7), cur)["fenomenos"]) == {"vento", "chuva"}
+    m = escolha.mudancas(escolha.recortar(ref, dia(7), cur), escolha.recortar(cur, dia(7)), 0.15)
+    assert ("vento", "saiu") in [(p, t) for p, t, _ in m]
+    # um registo antigo, sem pico nem confirmadas: só os dias se recortam
+    velho = {"principal": "chuva", "fenomenos": {"chuva": {
+        "evento": "c", "area": "LSB", "numero": 0.75, "nivel": "laranja", "cor": "laranja",
+        "conf": ["LSB"], "dias": [dia(7), dia(8)]}}}
+    r = escolha.recortar(velho, dia(8))["fenomenos"]["chuva"]
+    assert r["dias"] == [dia(8)] and r["conf"] == ["LSB"] and not r.get("teto")
+
+
 # ------------------------------------------------------------------------- frase do IPMA
 def test_frase_ipma_3dez():
     f = fixture()

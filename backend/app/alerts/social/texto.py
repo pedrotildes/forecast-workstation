@@ -246,8 +246,12 @@ def _modelos(ev: dict, code: str, vermelho: bool) -> str:
     return f"Dos {n} modelos determinísticos que acompanhamos, {quem}, {fim}"
 
 
-def _mudou(ev: dict, r: dict, r0: dict) -> str:
-    """O que mudou neste fenómeno desde a última publicação (``r0``, o resumo publicado)."""
+def _mudou(ev: dict, r: dict, r0: dict, desde: str | None = None) -> str:
+    """O que mudou neste fenómeno desde a última publicação (``r0``, o resumo publicado). Com
+    ``desde`` (a referência vem de ``escolha.recortar``), o resumo atual também se vê a partir
+    desse dia: o tempo a passar não é uma mudança."""
+    if desde is not None:
+        r = escolha._recortar_fenomeno(r, desde)
     phen, partes = ev["phen"], []
     n0, n1 = r0.get("nivel") or "vigilancia", r["nivel"]
     if n1 != n0:
@@ -259,15 +263,18 @@ def _mudou(ev: dict, r: dict, r0: dict) -> str:
             verbo = "subiu" if _NIVEL[n1] > _NIVEL[n0] else "desceu"
             partes.append(f"a nossa previsão{_para_lista(nesse)} {verbo} para o nível {n1}")
     a0 = r0.get("area")
-    if a0 in frases.AREA:
-        chave = "p_r" if n0 == "vermelho" else "p_o"
+    if a0 in frases.AREA and r0.get("numero") is not None:
+        chave = "p_r" if (r0.get("cor") or n0) == "vermelho" else "p_o"
         qual = "a probabilidade do nível vermelho" if chave == "p_r" else "a probabilidade"
         x = _pc(r0.get("numero"))
+        teto = r0.get("teto")         # o número publicado era o de um dia que já passou
         if a0 in (ev.get("areas") or {}):
             y = _pc(ev["areas"][a0].get(chave))
-            partes.append(f"{qual} {_em(a0)} passou de {x} % para {y} %" if abs(y - x) >= 5
-                          else f"{qual} {_em(a0)} manteve-se em {y} %")
-        else:
+            if abs(y - x) >= 5 and not (teto and y < x):
+                partes.append(f"{qual} {_em(a0)} passou de {x} % para {y} %")
+            elif not teto:
+                partes.append(f"{qual} {_em(a0)} manteve-se em {y} %")
+        elif not teto:
             partes.append(f"{qual} {_em(a0)} desceu de {x} % para menos de {P_SAIDA} %")
     c0, c1 = r0.get("conf"), r.get("conf")
     if n1 == n0 and c0 is not None and c1 is not None:
@@ -278,7 +285,8 @@ def _mudou(ev: dict, r: dict, r0: dict) -> str:
         if saidas:
             partes.append(f"a nossa previsão deixou de apontar para o nível {n1} "
                           f"{_lista(saidas)}")
-    if r0.get("dias") and list(r0["dias"]) != list(r["dias"]):
+    if isinstance(r0.get("dias"), list) and (r0["dias"] or desde is not None) \
+            and list(r0["dias"]) != list(r["dias"]) and r["dias"]:
         partes.append(f"o período previsto passou a ser {dias_extenso(r['dias'])}")
     return f"Desde a nossa última publicação, {_lista(partes)}." if partes else ""
 
@@ -304,7 +312,7 @@ def _bloco(ev: dict, r: dict, varios: bool, ref: dict | None) -> dict:
          "evol": "", "valores": "", "modelos": "", "nota": frases.NOTA.get(phen, "")}
     if ref is not None:
         r0 = (ref.get("fenomenos") or {}).get(phen)
-        b["evol"] = _mudou(ev, r, r0) if r0 else _entrou(phen)
+        b["evol"] = _mudou(ev, r, r0, ref.get("desde")) if r0 else _entrou(phen)
     code = r["area"]
     if code in frases.AREA:
         if ref is None:
