@@ -143,7 +143,7 @@ def _onde_quando(evs: list[dict], dias: list[str]) -> str:
     return f"{o} · {d}" if o else d
 
 
-def _capa(evs, forma, oficiais, resumo, ordem_phens, principal_ev, dias) -> dict:
+def _capa(evs, forma, oficiais, resumo, ordem_phens, ref, dias) -> dict:
     nomes = textos._cap(textos._lista([textos._nome(p) for p in ordem_phens]))
     rp = resumo["fenomenos"][resumo["principal"]]
     cabe = {"titulo": nomes, "onde_quando": _onde_quando(evs, dias), "numero": None,
@@ -167,10 +167,11 @@ def _capa(evs, forma, oficiais, resumo, ordem_phens, principal_ev, dias) -> dict
     pc = _pc(rp["numero"])
     cabe["numero"] = f"{pc} %"
     cabe["cor"] = rp["cor"]
-    if forma == "atualizacao" and principal_ev is not None and rp["nivel"] != "vermelho":
-        a = (principal_ev.get("areas") or {}).get(area) or {}
-        if a.get("prev_p_o") is not None and _pc(a.get("p_o")) < _pc(a["prev_p_o"]):
+    if forma == "atualizacao" and ref:        # «a previsão baixou»: neutra, para não soar a alarme
+        r0 = (ref.get("fenomenos") or {}).get(rp["fenomeno"])
+        if r0 and _pc(rp["numero"]) < _pc(r0.get("numero")):
             cabe["cor"] = "neutro"
+            cabe["titulo"] = f"{nomes}: a previsão baixou"
     if area in frases.AREA:
         cabe["numero_legenda"] = (f"de probabilidade de {frases.CRITERIO[rp['fenomeno']]} "
                                   f"{_onde_legenda(area)}, o nível {rp['cor']} dos critérios do IPMA.")
@@ -184,7 +185,7 @@ def _capa(evs, forma, oficiais, resumo, ordem_phens, principal_ev, dias) -> dict
 # ------------------------------------------------------------------------- ficha
 def ficha(evs: list[dict], forma: str, oficiais, figs: dict[str, Path], texto: str, resumo: dict,
           agora: dt.datetime, renovacao: bool = False, *, n: int = 1,
-          serie: str | None = None) -> tuple[dict, dict[str, Path]]:
+          serie: str | None = None, ref: dict | None = None) -> tuple[dict, dict[str, Path]]:
     """``(proposta, ficheiros)`` prontos para ``isoline_caixa.propor``.
 
     ``figs``: o que ``figuras`` devolveu (as que faltarem ficam de fora; sem nenhuma, a proposta
@@ -205,7 +206,7 @@ def ficha(evs: list[dict], forma: str, oficiais, figs: dict[str, Path], texto: s
     rp = resumo["fenomenos"][resumo["principal"]]
     run = max(_run(e) for e in evs)
 
-    capa = _capa(evs, forma, oficiais, resumo, ordem_phens, principal_ev, dias)
+    capa = _capa(evs, forma, oficiais, resumo, ordem_phens, ref, dias)
     slides: list[dict] = []
     ficheiros: dict[str, Path] = {}
 

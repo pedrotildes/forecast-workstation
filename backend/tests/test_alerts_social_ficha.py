@@ -179,16 +179,40 @@ def test_ficha_figura_em_falta_fica_de_fora(tmp_path):
     assert [s["figura"] for s in proposta["slides"]] == ["prob_nevoeiro.png", "sinoptico.png"]
 
 
-def test_ficha_atualizacao_numero_desceu_e_renovacao(tmp_path):
+def _ref(numero, phen="nevoeiro", principal=None):
+    return {"principal": principal or phen, "fenomenos": {phen: {"numero": numero}}}
+
+
+def test_baixou_compara_com_publicacao(tmp_path):
     f = fixture()
     ev = f["evento"]
-    ev["areas"]["GDA"]["prev_p_o"] = 0.80
+    ev["areas"]["GDA"]["prev_p_o"] = 0.90          # a anterior interna não conta
     resumo = escolha.resumo_situacao([ev], f["ipma_active"])
     figs = _figs(tmp_path, [ev])
-    p, _ = F.ficha([ev], "atualizacao", f["ipma_active"], figs, "x", resumo, AGORA,
-                   renovacao=True, n=3)
-    assert p["capa"]["cor"] == "neutro" and p["capa"]["numero"] == "64 %"
+
+    def cap(ref, forma="atualizacao"):
+        return F.ficha([ev], forma, f["ipma_active"], figs, "x", resumo, AGORA, renovacao=True,
+                       n=3, ref=ref)[0]
+
+    p = cap(_ref(0.50))                             # subiu face à publicação: capa normal
+    assert p["capa"]["cor"] == "laranja" and p["capa"]["numero"] == "64 %"
     assert p["renovacao"] is True and p["id"].endswith(".atualizacao.3")
+    p = cap(_ref(0.80))                             # desceu: neutra
+    assert p["capa"]["cor"] == "neutro" and p["capa"]["numero"] == "64 %"
+    assert "baixou" in p["capa"]["titulo"]
+    assert cap(_ref(0.64))["capa"]["cor"] == "laranja"            # igual
+    assert cap(None)["capa"]["cor"] == "laranja"                  # sem ref
+    assert cap(_ref(0.80, "vento"))["capa"]["cor"] == "laranja"   # fenómeno sem entrada em ref
+    assert cap(_ref(0.80), "completa")["capa"]["cor"] == "laranja"
+
+
+def test_baixou_vermelho_mesma_regra(tmp_path):
+    ev = evento("vento", [dia(7)], {"Guarda": 0.9}, "vermelho", eid="v")
+    ev["areas"][codigo("Guarda")]["p_r"] = 0.4
+    resumo = escolha.resumo_situacao([ev], [])
+    p, _ = F.ficha([ev], "atualizacao", [], _figs(tmp_path, [ev]), "x", resumo, AGORA,
+                   ref=_ref(0.6, "vento"))
+    assert p["capa"]["cor"] == "neutro" and p["capa"]["numero"] == "40 %"
 
 
 def test_ficha_cancelamento_so_capa_e_tendencia(tmp_path):
