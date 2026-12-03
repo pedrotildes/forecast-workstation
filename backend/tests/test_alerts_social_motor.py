@@ -430,7 +430,7 @@ def test_cancelamento_com_publicacao(amb):
     assert ids == [f"forecast-avisos.{SERIE}.2026120312.cancelamento.2"]
     p = _proposta(amb.caixa, ids[0])
     assert p["texto"].startswith("A previsão de nevoeiro persistente para quinta-feira, 3 de "
-                                 "dezembro já não mostra o nível laranja.")
+                                 "dezembro, já não mostra o nível laranja.")
     assert p["capa"]["linhas"] and p["capa"]["numero"] is None
     assert [s["figura"] for s in p["slides"]] == ["tendencia.png"]
     # M1: a tendência e o registo dizem o número da run mais recente (abaixo de 20 %), não o

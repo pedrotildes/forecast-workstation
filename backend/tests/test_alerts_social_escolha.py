@@ -283,9 +283,26 @@ def test_frase_ipma_grupos_niveis_e_horas():
 
 
 def test_frase_ipma_tres_areas():
+    """M4: com três ou mais distritos, «nos distritos de A, B e C» em vez de repetir a
+    preposição; com dois, como antes."""
     of = [_aviso("BGC"), _aviso("GDA"), _aviso("VRL")]
     s = escolha.frase_ipma(["nevoeiro"], ["2026-12-03"], of, True)
-    assert s == "IPMA: aviso amarelo de nevoeiro em Vila Real, em Bragança e na Guarda até sexta-feira às 12h."
+    assert s == ("IPMA: aviso amarelo de nevoeiro nos distritos de Vila Real, Bragança e Guarda "
+                 "até sexta-feira às 12h.")
+    assert "em Bragança e na Guarda" in escolha.frase_ipma(["nevoeiro"], ["2026-12-03"], of[:2],
+                                                            True)
+    of = [_aviso(c, tipo="Vento") for c in ("VCT", "BRG", "PTO", "AVR", "MCN")]
+    s = escolha.frase_ipma(["vento"], ["2026-12-03"], of, False)
+    assert s == ("O IPMA tem aviso amarelo de vento nos distritos de Viana do Castelo, Braga, "
+                 "Porto e Aveiro e na costa norte da Madeira até sexta-feira às 12h.")
+
+
+def test_frase_ipma_fim_a_meia_noite():
+    """M4: um aviso que acaba às 0h acaba no fim do dia anterior."""
+    of = [_aviso("GDA", fim="2026-12-08T00:00:00")]
+    s = escolha.frase_ipma(["nevoeiro"], ["2026-12-07"], of, False)
+    assert s == "O IPMA tem aviso amarelo de nevoeiro na Guarda até ao fim de segunda-feira."
+    assert "às 0h" not in s
 
 
 # ------------------------------------------------------------------------- tabelas

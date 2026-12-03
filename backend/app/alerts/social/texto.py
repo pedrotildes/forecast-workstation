@@ -218,7 +218,7 @@ def _valores(ev: dict, code: str) -> str:
     alt = f", {alt_text(a['z'])}" if phen == "neve" and a.get("z") else ""
     grupo = {areas.by_code()[code].group}
     return (f"Valores previstos {_em(code)}{alt} ({value_what(phen)}; "
-            f"{ens_label(phen, grupo)}): mediana de {num(a['p50'], phen)} {u}, e {cauda}.")
+            f"{ens_label(phen, grupo)}): mediana de {num(a['p50'], phen)} {u} e {cauda}.")
 
 
 def _modelos(ev: dict, code: str, vermelho: bool) -> str:
@@ -464,7 +464,7 @@ def _cancelamento(pares, dias: list[str], oficiais, ref: dict | None) -> str:
                      f"está agora em {y} %")
         frases_.append(f"{_cap(_em(code))}, a probabilidade de {frases.CRITERIO[ev['phen']]} "
                        f"{agora}.")
-    pars = [f"A previsão de {_lista([_nome(p) for p in phens])} {_dias_apos('para', dias)} já "
+    pars = [f"A previsão de {_lista([_nome(p) for p in phens])} {_dias_apos('para', dias)}, já "
             "não mostra o nível laranja."]
     if frases_:
         pars.append(" ".join(frases_))
@@ -556,10 +556,12 @@ def _como_correu(phen: str, ev: dict | None, pubs: list[tuple[dt.datetime, dict]
     if n is not None:
         alto = _pc(n) >= 50
         chegou = _GRAU_IPMA[nivel] >= _GRAU_IPMA["red" if crit == "vermelho" else "orange"]
+        ja_dito = nivel == "yellow" and crit == "laranja"       # «…, não chegou ao laranja.»
         partes.append("A previsão acertou." if alto and chegou else
                       f"O nível {crit} não chegou: a previsão ficou acima do que aconteceu."
                       if alto else
                       "A previsão ficou abaixo do que aconteceu." if chegou else
+                      "Foi o que a probabilidade indicava." if ja_dito else
                       f"Não chegou ao {crit}, como a probabilidade indicava.")
     if (o := _observado(dias, linhas)):
         partes.append(f"Observado: {o}.")

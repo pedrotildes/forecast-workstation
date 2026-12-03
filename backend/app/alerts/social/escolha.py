@@ -36,6 +36,24 @@ def _lista(xs: list[str]) -> str:
     return xs[0] if len(xs) == 1 else ", ".join(xs[:-1]) + " e " + xs[-1]
 
 
+def _onde_avisos(cods, ordem_areas: dict[str, int]) -> str:
+    """«em Bragança e na Guarda»; com três ou mais distritos, «nos distritos de Viana do Castelo,
+    Braga, Porto e Aveiro», sem repetir a preposição (as ilhas seguem à parte)."""
+    cods = sorted(cods, key=ordem_areas.__getitem__)
+    dist = [c for c in cods if c in areas.DISTRICTS]
+    if len(dist) < 3:
+        return _lista([frases.AREA[c][1] for c in cods])
+    return _lista(["nos distritos de " + _lista([frases.AREA[c][0] for c in dist])]
+                  + [frases.AREA[c][1] for c in cods if c not in areas.DISTRICTS])
+
+
+def _ate(fim: dt.datetime) -> str:
+    """« até sexta-feira às 12h»; um aviso que acaba às 0h acaba no fim do dia anterior."""
+    if (fim.hour, fim.minute) == (0, 0):
+        return f" até ao fim de {_SEMANA[(fim - dt.timedelta(days=1)).weekday()]}"
+    return f" até {_SEMANA[fim.weekday()]} às {_hora(fim)}"
+
+
 def frase_ipma(fenomenos: list[str], dias: list[str], oficiais, curta: bool) -> str:
     """Os avisos do IPMA do tipo dos fenómenos que tocam os dias, numa frase."""
     tipos = list(dict.fromkeys(criteria.IPMA_TYPE[p] for p in fenomenos))
@@ -60,10 +78,9 @@ def frase_ipma(fenomenos: list[str], dias: list[str], oficiais, curta: bool) -> 
                 "O IPMA ainda não tem avisos para estes fenómenos e dias.")
     partes = []
     for (_, _, fim, nivel, tipo), cods in sorted(grupos.items(), key=lambda kv: kv[0][:3]):
-        onde = _lista([frases.AREA[c][1] for c in sorted(cods, key=ordem_areas.__getitem__)])
-        p = f"aviso {_NIVEL_IPMA[nivel]} de {tipo.lower()} {onde}"
+        p = f"aviso {_NIVEL_IPMA[nivel]} de {tipo.lower()} {_onde_avisos(cods, ordem_areas)}"
         if fim != dt.datetime.max:
-            p += f" até {_SEMANA[fim.weekday()]} às {_hora(fim)}"
+            p += _ate(fim)
         partes.append(p)
     return ("IPMA: " if curta else "O IPMA tem ") + "; ".join(partes) + "."
 

@@ -225,8 +225,8 @@ def test_texto_3dez_ordem_dos_paragrafos():
 def test_valores_no_vento():
     ev = _valores(evento("vento", [dia(7)], {"Guarda": 0.7}, "laranja"), "Guarda", 70, 95, 120.4)
     t = texto.texto([ev], "completa", [])
-    assert "mediana de 95 km/h" in t
-    assert "1 em cada 10 membros acima de 120 km/h" in t
+    assert "mediana de 95 km/h e 1 em cada 10 membros acima de 120 km/h." in t      # M4
+    assert ", e 1 em cada 10" not in t
     assert "rajada máxima" in t
     _regras(t)
 
@@ -635,7 +635,7 @@ def test_cancelamento():
     ev, of = _3dez()
     ref = escolha.resumo_situacao([ev], of)
     t = texto.texto([_cancelado(ev)], "cancelamento", of, ref=ref)
-    assert t.startswith("A previsão de nevoeiro persistente para quinta-feira, 3 de dezembro já "
+    assert t.startswith("A previsão de nevoeiro persistente para quinta-feira, 3 de dezembro, já "
                         "não mostra o nível laranja.")
     assert ("Na Guarda, a probabilidade de o nevoeiro durar 72 horas seguidas desceu de 64 % para "
             "menos de 20 %.") in t
@@ -648,7 +648,7 @@ def test_cancelamento_varios_dias():
     evs = [_cancelado(e) for e in _temporal()]
     t = texto.texto(evs, "cancelamento", [])
     assert t.startswith("A previsão de vento forte, chuva forte e agitação marítima para os dias "
-                        "de segunda-feira, 7, a terça-feira, 8 de dezembro já não mostra o nível "
+                        "de segunda-feira, 7, a terça-feira, 8 de dezembro, já não mostra o nível "
                         "laranja.")
     _regras(t)
 
@@ -745,7 +745,9 @@ def test_verificacao_so_cita_completas_e_atualizacoes():
     (0.64, "orange", "A previsão acertou."),
     (0.64, None, "O nível laranja não chegou: a previsão ficou acima do que aconteceu."),
     (0.3, "red", "A previsão ficou abaixo do que aconteceu."),
-    (0.3, "yellow", "Não chegou ao laranja, como a probabilidade indicava."),
+    (0.3, "yellow", "O IPMA teve aviso amarelo na Guarda, não chegou ao laranja. Foi o que a "
+                    "probabilidade indicava."),
+    (0.3, None, "Não chegou ao laranja, como a probabilidade indicava."),
 ])
 def test_verificacao_quatro_casos(numero, ipma, frase):
     ev, of = _3dez()
@@ -754,6 +756,7 @@ def test_verificacao_quatro_casos(numero, ipma, frase):
     t = texto.texto([ev], "verificacao", [], publicadas=pub, verif=_verif([ev], ipma=ipma),
                     avisos={})
     assert frase in t
+    assert t.lower().count("não chegou ao laranja") <= 1           # M4: nunca duas seguidas
     if ipma is None:
         assert "O IPMA não teve avisos de nevoeiro na Guarda." in t
     if ipma == "red":
