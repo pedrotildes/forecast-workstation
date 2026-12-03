@@ -55,11 +55,15 @@ def _um_por_fenomeno(evs: list[dict]) -> list[dict]:
     return out
 
 
-async def figuras(evs: list[dict], principal: dict, log) -> dict[str, Path]:
+async def figuras(evs: list[dict], principal: dict, log,
+                  so_tendencia: bool = False) -> dict[str, Path]:
     """``prob_<fenómeno>``, ``tendencia`` e ``sinoptico``: o que existir em
     ``FIG_DIR/<evento>/<run>/`` e, se faltar, o que ``render_all`` fizer (no máximo uma vez por
     evento). O que falhar fica de fora, com uma linha no registo. A tendência vai para uma pasta
-    temporária que fica a cargo de quem entrega."""
+    temporária que fica a cargo de quem entrega.
+
+    ``so_tendencia``: só a tendência (o cancelamento e a verificação não levam mapas nem a
+    situação sinóptica), sem ``render_all``."""
     out: dict[str, Path] = {}
     renderizados: set[str] = set()
 
@@ -76,14 +80,14 @@ async def figuras(evs: list[dict], principal: dict, log) -> dict[str, Path]:
         log(f"social: sem a figura {nome} de {ev['id']}")
         return None
 
-    for ev in _um_por_fenomeno(evs):
+    for ev in ([] if so_tendencia else _um_por_fenomeno(evs)):
         try:
             if (p := await obter(ev, f"prob_{_regiao(ev)}")):
                 out[f"prob_{ev['phen']}"] = p
         except Exception as e:  # noqa: BLE001
             log(f"social: mapa de {ev.get('id')}: {e}")
     try:
-        if (p := await obter(principal, "sinoptico")):
+        if not so_tendencia and (p := await obter(principal, "sinoptico")):
             out["sinoptico"] = p
     except Exception as e:  # noqa: BLE001
         log(f"social: sinótica de {principal.get('id')}: {e}")
@@ -143,7 +147,7 @@ def _onde_quando(evs: list[dict], dias: list[str]) -> str:
     return f"{o} · {d}" if o else d
 
 
-def _capa(evs, forma, oficiais, resumo, ordem_phens, ref, dias) -> dict:
+def _capa(evs, forma, oficiais, resumo, ordem_phens, ref, dias, linhas=None) -> dict:
     nomes = textos._cap(textos._lista([textos._nome(p) for p in ordem_phens]))
     rp = resumo["fenomenos"][resumo["principal"]]
     cabe = {"titulo": nomes, "onde_quando": _onde_quando(evs, dias), "numero": None,
@@ -156,8 +160,9 @@ def _capa(evs, forma, oficiais, resumo, ordem_phens, ref, dias) -> dict:
         cabe["alt"] = _alt(f"Capa: a previsão deixou de mostrar {o}.")
         return cabe
     if forma == "verificacao":
-        linhas = [f"{frases.NOME[p]} {textos._em(r['area'])}: {_pc(r['numero'])} %"
-                  for p in ordem_phens[:4] if (r := resumo["fenomenos"][p])["area"] in frases.AREA]
+        linhas = list(linhas or [])[:4] or [
+            f"{frases.NOME[p]} {textos._em(r['area'])}: {_pc(r['numero'])} %"
+            for p in ordem_phens[:4] if (r := resumo["fenomenos"][p])["area"] in frases.AREA]
         cabe["linhas"] = linhas or [frases.NOME[ordem_phens[0]]]
         cabe["numero_legenda"] = "o que publicámos, para comparar com o que aconteceu."
         cabe["alt"] = _alt(f"Capa: balanço da previsão de {textos._lista([textos._nome(p) for p in ordem_phens])}: "
@@ -185,12 +190,15 @@ def _capa(evs, forma, oficiais, resumo, ordem_phens, ref, dias) -> dict:
 # ------------------------------------------------------------------------- ficha
 def ficha(evs: list[dict], forma: str, oficiais, figs: dict[str, Path], texto: str, resumo: dict,
           agora: dt.datetime, renovacao: bool = False, *, n: int = 1,
-          serie: str | None = None, ref: dict | None = None) -> tuple[dict, dict[str, Path]]:
+          serie: str | None = None, ref: dict | None = None,
+          linhas: list[str] | None = None) -> tuple[dict, dict[str, Path]]:
     """``(proposta, ficheiros)`` prontos para ``isoline_caixa.propor``.
 
     ``figs``: o que ``figuras`` devolveu (as que faltarem ficam de fora; sem nenhuma, a proposta
     é só a capa). ``n``: o número da entrega da série, para o ``id``. ``serie``: o nome da série
-    (por omissão ``situacao-<AAAAMMDD do primeiro dia>``; Task 6 passa o que já existe)."""
+    (por omissão ``situacao-<AAAAMMDD do primeiro dia>``; o motor passa a que já existe).
+    ``linhas``: as linhas da capa «Como correu» (``texto.linhas_verificacao``), só na
+    verificação; sem elas, a capa mostra os números do registo."""
     if forma not in textos.FORMAS:
         raise ValueError(f"forma desconhecida: {forma}")
     if agora.tzinfo is None:
@@ -206,7 +214,7 @@ def ficha(evs: list[dict], forma: str, oficiais, figs: dict[str, Path], texto: s
     rp = resumo["fenomenos"][resumo["principal"]]
     run = max(_run(e) for e in evs)
 
-    capa = _capa(evs, forma, oficiais, resumo, ordem_phens, ref, dias)
+    capa = _capa(evs, forma, oficiais, resumo, ordem_phens, ref, dias, linhas)
     slides: list[dict] = []
     ficheiros: dict[str, Path] = {}
 

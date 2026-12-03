@@ -458,6 +458,23 @@ há **certeza grande** de chegar ao nível laranja ou vermelho dos critérios do
 - **Separador «Avisos»** na app: estado do serviço, eventos (confirmados, em vigilância e
   anteriores), tabela por área, figuras de cada run, mensagens enviadas e a verificação (de cada
   evento e acumulada).
+- **Propostas para a isoline.earth** (`app/alerts/social/`): no fim de cada ciclo, numa tarefa
+  à parte e sobre uma cópia do estado (nunca atrasa nem estraga os alertas), o serviço junta os
+  eventos confirmados dos mesmos dias numa **situação** (uma publicação com todos os fenómenos)
+  e compara-a com o que já saiu no Instagram (`publicadas.json` do publicador) e com o que
+  entregou (`social_entregues.json`). Entrega na caixa do publicador comum da isoline.earth uma
+  proposta completa, uma atualização (15 pontos na área principal, ou outro nível, áreas, dias
+  ou fenómenos face ao que o público viu), uma renovação da proposta ainda pendente (5 pontos,
+  outra área principal ou avisos do IPMA diferentes), um cancelamento ou a verificação («Como
+  correu», com os números publicados) — os dois últimos só se algo da série foi publicado —, ou
+  pede para retirar a pendente quando o evento desaparece. O Pedro aprova cada uma no Telegram
+  do publicador; os avisos do IPMA nunca se reencaminham. Liga-se com `"social": {"ativo":
+  true}` no `config.json` dos avisos e só funciona com a caixa do publicador
+  (`~/Library/Application Support/Isoline/caixa`, ou `social.caixa`) criada; sem ela, o registo
+  diz-o uma vez e a Forecast comporta-se como antes. No Telegram dos avisos, `/proposta` prepara
+  já uma proposta completa para cada situação ativa; na linha de comandos, `proposta <evento>`
+  faz a da situação desse evento (com `--sem-envio`, só um rascunho em
+  `alerts/social_rascunhos/`, para rever).
 
 ```bash
 cd backend
@@ -465,6 +482,7 @@ cd backend
 ../.venv/bin/python -m app.alerts instalar     # agente de arranque (macOS): sempre a correr
 ../.venv/bin/python -m app.alerts agora --sem-envio   # um ciclo já, a mostrar o que enviaria
 ../.venv/bin/python -m app.alerts estado
+../.venv/bin/python -m app.alerts proposta nevoeiro-20261201 --sem-envio   # rascunho isoline.earth
 ../.venv/bin/python -m app.alerts remover      # tira o agente
 ```
 

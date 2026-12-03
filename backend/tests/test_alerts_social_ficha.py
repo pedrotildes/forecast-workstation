@@ -234,6 +234,20 @@ def test_ficha_verificacao_linhas(tmp_path):
     assert p["valida_ate"] == "2026-12-05T08:30:00Z"
 
 
+def test_ficha_verificacao_linhas_dadas(tmp_path):
+    linhas = ["Publicámos: Guarda 64 % · 3 dez, 8h41", "IPMA: aviso amarelo"]
+    p, ficheiros = _3dez(tmp_path, "verificacao", linhas=linhas)[:2]
+    capa = p["capa"]
+    assert capa["linhas"] == linhas and capa["numero"] is None and capa["cor"] == "neutro"
+    assert all(x in capa["alt"] for x in linhas) and len(capa["alt"]) <= 300
+    pasta = _escrever(tmp_path / "v" / "p", p, ficheiros)
+    assert _validar(pasta)[1] is None
+    # só a verificação usa as linhas dadas
+    assert _3dez(tmp_path, "completa", linhas=linhas)[0]["capa"]["linhas"] is None
+    assert _3dez(tmp_path, "cancelamento", linhas=linhas)[0]["capa"]["linhas"] == \
+        ["Já não está previsto"]
+
+
 def test_ficha_ilhas_regiao_e_serie_dada(tmp_path):
     ev = evento("vento", [dia(7)], {"MCN": 0.7}, "laranja", eid="v")
     resumo = escolha.resumo_situacao([ev], [])
@@ -316,6 +330,22 @@ def test_figuras_render_uma_vez_por_evento(tmp_path, monkeypatch):
     out = asyncio.run(F.figuras([ev, ev], ev, lambda m: None))
     assert chamadas == [ev["id"]]
     assert "prob_nevoeiro" in out and "sinoptico" in out
+
+
+def test_figuras_so_tendencia_sem_render(tmp_path, monkeypatch):
+    """Cancelamento e verificação só levam a tendência: nada de render_all para um evento que
+    já acabou."""
+    ev = _ev_fig(tmp_path, monkeypatch)
+    chamadas = []
+
+    async def render(e, log=print):
+        chamadas.append(e["id"])
+        return []
+
+    monkeypatch.setattr(figures, "render_all", render)
+    out = asyncio.run(F.figuras([ev], ev, lambda m: None, so_tendencia=True))
+    assert chamadas == []
+    assert set(out) == {"tendencia"}
 
 
 def test_figuras_falhas_ficam_de_fora(tmp_path, monkeypatch):

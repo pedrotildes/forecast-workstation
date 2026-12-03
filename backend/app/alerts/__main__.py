@@ -5,6 +5,7 @@
     python -m app.alerts agora [--sem-envio]   # one cycle now (and print what would be sent)
     python -m app.alerts estado          # events in progress
     python -m app.alerts verificar       # verify the past days now (prints, sends nothing)
+    python -m app.alerts proposta <evento> [--sem-envio]   # isoline.earth proposal now
     python -m app.alerts teste           # test message to the phone
     python -m app.alerts instalar | remover    # login agent (macOS launchd)
 
@@ -12,10 +13,15 @@ Every 5 minutes: is there a new 00/12Z ECMWF ENS run? -> analyse it, update the 
 send what changed; new official IPMA orange/red warnings -> relay them. Every morning the
 previous day is verified against the IPMA warnings and the observations (verify.py), and a
 verification message follows each event that ended. A second task answers /estado on Telegram.
+With config.json "social": {"ativo": true} and the isoline.earth publisher installed, the end
+of each cycle also launches, in a separate task on a copy of the state, the social engine
+(social/motor.py), which delivers post proposals to the publisher's inbox; it can never delay
+or break the alerts.
 """
 from __future__ import annotations
 
 import asyncio
+import copy
 import datetime as dt
 import json
 import os
@@ -28,6 +34,12 @@ from ..config import ALERTS_DIR
 from . import ens, events, figures, ipma, messages, telegram, verify
 from .detect import RUNS_DIR, analyse
 
+try:            # the social part (isoline.earth) must never stop the alerts, not even on import
+    from .social import motor
+except Exception as _e:  # noqa: BLE001
+    motor = None
+    _SOCIAL_ERRO = f"{_e.__class__.__name__}: {_e}"
+
 H = dt.timedelta(hours=1)
 PID_FILE = ALERTS_DIR / "service.pid"
 LOG_FILE = ALERTS_DIR / "service.log"
@@ -35,6 +47,10 @@ OFFSET_FILE = ALERTS_DIR / "telegram_offset.txt"
 LABEL = "local.forecast-workstation.alerts"
 PLIST = Path.home() / "Library" / "LaunchAgents" / f"{LABEL}.plist"
 CYCLE_S = 300
+RASCUNHOS = ALERTS_DIR / "social_rascunhos"     # proposals of --sem-envio (drafts)
+SOCIAL_TIMEOUT_S = 900                          # a social step that hangs gives up the lock
+_social_lock = asyncio.Lock()                   # one social step at a time
+_social_task: asyncio.Task | None = None        # the last one (agora waits for it)
 
 
 def log(msg: str) -> None:
@@ -199,14 +215,85 @@ async def cycle(send: bool = True) -> None:
         log(f"verificação: erro {e.__class__.__name__}: {e}")
     st["heartbeat"] = dt.datetime.now(dt.timezone.utc).replace(tzinfo=None).isoformat(timespec="seconds")
     events.save_state(st)
+    # isoline.earth proposals: last, in a separate task; never waited for here
+    try:
+        if motor is not None and motor.ativo(cfg, log) is not None:
+            await social(st, cfg, destino=None if send else RASCUNHOS)
+    except Exception as e:  # noqa: BLE001
+        log(f"isoline: erro {e.__class__.__name__}: {e}")
+
+
+async def social(st: dict, cfg: dict, forcar: str | bool = False,
+                 destino: Path | None = None) -> bool:
+    """Launch ``motor.passo`` in a separate task, on a copy of the state. False (and nothing
+    launched) if the previous one is still running: this cycle skips it. Never raises."""
+    global _social_task
+    try:
+        if _social_lock.locked():
+            log("isoline: as propostas anteriores ainda estão a ser preparadas; fica para o "
+                "ciclo seguinte")
+            return False
+        copia = copy.deepcopy(st)
+        await _social_lock.acquire()          # free: returns at once, no other task runs
+        try:
+            task = asyncio.create_task(_social_run(copia, cfg, forcar, destino))
+        except BaseException:
+            _social_lock.release()
+            raise
+        # released when the task ends, however it ends (even cancelled before it started)
+        task.add_done_callback(_social_done)
+        _social_task = task
+        return True
+    except Exception as e:  # noqa: BLE001
+        log(f"isoline: erro {e.__class__.__name__}: {e}")
+        return False
+
+
+async def _social_run(st: dict, cfg: dict, forcar: str | bool, destino: Path | None) -> None:
+    try:
+        await asyncio.wait_for(motor.passo(st, cfg, log, forcar=forcar, destino=destino),
+                               SOCIAL_TIMEOUT_S)
+    except TimeoutError:
+        log(f"isoline: as propostas passaram de {SOCIAL_TIMEOUT_S} s e foram interrompidas; "
+            "ficam para o ciclo seguinte")
+
+
+def _social_done(task: asyncio.Task) -> None:
+    _social_lock.release()
+    if not task.cancelled() and task.exception() is not None:    # passo already catches all
+        log(f"isoline: erro {task.exception()!r}")
+
+
+async def agora(send: bool) -> None:
+    """One cycle now; the social step it launched is awaited before the process exits."""
+    await cycle(send=send)
+    if _social_task is not None:
+        await asyncio.wait([_social_task])
 
 
 # ---------------------------------------------------------------- Telegram commands
 HELP = ("<b>Avisos da Forecast Workstation</b>\n"
         "/estado — eventos confirmados e em vigilância, avisos do IPMA em vigor\n"
+        "/proposta — prepara já as propostas da isoline.earth (uma por situação ativa)\n"
         "/ajuda — esta mensagem\n\n"
         "Os alertas chegam sozinhos quando um evento laranja ou vermelho fica confirmado "
         "(ensemble do ECMWF consistente em duas runs e apoiado pelos modelos determinísticos).")
+
+
+async def proposta_telegram() -> str:
+    """/proposta: a complete isoline.earth proposal for each active situation, now (in the
+    background); the reply to send back."""
+    try:
+        cfg = events.load_config()
+        if motor is None or motor.ativo(cfg, log) is None:
+            return ("A ligação à isoline.earth está desligada (config.json → social.ativo) ou a "
+                    "caixa do publicador não existe.")
+        if await social(events.load_state(), cfg, forcar=True):
+            return "A preparar as propostas da isoline.earth…"
+        return "Ainda estou a preparar as propostas anteriores; tenta daqui a uns minutos."
+    except Exception as e:  # noqa: BLE001
+        log(f"isoline: erro {e.__class__.__name__}: {e}")
+        return "Não consegui preparar as propostas da isoline.earth (ver o registo do serviço)."
 
 
 async def listen() -> None:
@@ -237,6 +324,8 @@ async def listen() -> None:
                     await telegram.send_text(messages.status_text(events.load_state()), silent=False)
                 elif cmd in ("/ajuda", "/start", "/help", "ajuda"):
                     await telegram.send_text(HELP, silent=False)
+                elif cmd in ("/proposta", "proposta"):
+                    await telegram.send_text(await proposta_telegram(), silent=False)
             except telegram.TelegramError as e:
                 log(f"telegram: {e}")
         OFFSET_FILE.write_text(str(offset))
@@ -268,6 +357,8 @@ async def service() -> None:
         return
     PID_FILE.write_text(str(os.getpid()))
     log("serviço de avisos iniciado")
+    if motor is None:
+        log(f"isoline: parte social indisponível ({_SOCIAL_ERRO}); os alertas seguem")
     asyncio.create_task(listen())
     last_hk = 0.0
     while True:
@@ -336,6 +427,30 @@ def remove_agent() -> None:
     print("agente removido")
 
 
+def proposta_cli(args: list[str]) -> None:
+    """``proposta <evento> [--sem-envio]``: the proposal of that event's situation, now; with
+    --sem-envio only a draft folder in RASCUNHOS (the publisher's inbox is not needed)."""
+    evento = next((a for a in args if not a.startswith("--")), None)
+    if not evento:
+        print("uso: python -m app.alerts proposta <evento> [--sem-envio]")
+        return
+    sem_envio = "--sem-envio" in args
+    if motor is None:
+        print(f"parte social indisponível ({_SOCIAL_ERRO})")
+        return
+    cfg = events.load_config()
+    if not sem_envio and motor.ativo(cfg, print) is None:
+        print("A isoline.earth não está ligada: config.json → \"social\": {\"ativo\": true} e a "
+              "caixa do publicador (use --sem-envio para um rascunho).")
+        return
+    ids = asyncio.run(motor.passo(events.load_state(), cfg, log, forcar=evento,
+                                  destino=RASCUNHOS if sem_envio else None))
+    for i in ids:
+        print(RASCUNHOS / i if sem_envio else f"entregue: {i}")
+    if not ids:
+        print("nada entregue (o motivo está no registo acima)")
+
+
 def main(argv: list[str]) -> None:
     cmd = argv[0] if argv else "servico"
     if cmd == "configurar":
@@ -343,7 +458,9 @@ def main(argv: list[str]) -> None:
     elif cmd == "servico":
         asyncio.run(service())
     elif cmd == "agora":
-        asyncio.run(cycle(send="--sem-envio" not in argv))
+        asyncio.run(agora(send="--sem-envio" not in argv))
+    elif cmd == "proposta":
+        proposta_cli(argv[1:])
     elif cmd == "verificar":
         import re
 

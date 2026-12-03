@@ -733,6 +733,55 @@ def test_verificacao_le_o_arquivo_por_omissao(monkeypatch, tmp_path):
     assert "O IPMA chegou ao laranja na Guarda, 3 horas depois da nossa primeira publicação." in t
 
 
+# ------------------------------------------------------------------------- linhas da capa «Como correu»
+def test_linhas_verificacao_um_fenomeno():
+    ev, of = _3dez()
+    pub = _publicadas([ev], of)
+    assert texto.linhas_verificacao([ev], pub, _verif([ev], ipma="yellow")) == [
+        "Publicámos: Guarda 64 % · 3 dez, 8h41", "IPMA: aviso amarelo"]
+    obs = "visibilidade < 1 km durante 14 h (Guarda)"
+    assert texto.linhas_verificacao([ev], pub, _verif([ev], ipma=None, obs=obs)) == [
+        "Publicámos: Guarda 64 % · 3 dez, 8h41", "IPMA: sem aviso", f"Observado: {obs}"]
+    assert texto.linhas_verificacao([ev], pub, _verif([ev], ipma="red"))[1] == \
+        "IPMA: aviso vermelho"
+
+
+def test_linhas_verificacao_primeira_publicacao():
+    ev, of = _3dez()
+    reg = escolha.resumo_situacao([ev], of)
+    alta = copy.deepcopy(reg)
+    alta["fenomenos"]["nevoeiro"]["numero"] = 0.82
+    pub = [{"id": "forecast-avisos.situacao-20261203.2026120312.atualizacao.2",
+            "quando": "2026-12-03T20:41:00Z", "registo": alta},
+           {"id": "forecast-avisos.situacao-20261203.2026120300.completa.1",
+            "quando": "2026-12-03T09:00:00Z", "registo": reg},
+           {"id": "forecast-avisos.situacao-20261203.2026120300.cancelamento.3",
+            "quando": "2026-12-02T09:00:00Z", "registo": alta}]       # não conta
+    assert texto.linhas_verificacao([ev], pub, _verif([ev]))[0] == \
+        "Publicámos: Guarda 64 % · 3 dez, 9h"
+
+
+def test_linhas_verificacao_varios_fenomenos():
+    evs = _temporal()
+    pub = _publicadas(evs, [])
+    verif = _verif(evs, ipma="orange")
+    for d in verif.values():
+        d["types"]["Agitação Marítima"]["rows"][codigo("Porto")]["ipma"] = None
+    assert texto.linhas_verificacao(evs, pub, verif) == [
+        "Vento forte: 90 % → IPMA laranja", "Chuva forte: 70 % → IPMA laranja",
+        "Agitação marítima: 50 % → IPMA sem aviso"]
+    evs, of = _cenarios()["enorme"]
+    linhas = texto.linhas_verificacao(evs, _publicadas(evs, of), _verif(evs, ipma="yellow"))
+    assert len(linhas) == 4 and all(x.endswith(" → IPMA amarelo") for x in linhas)
+    assert linhas[0] == "Vento forte: 45 % (nível vermelho) → IPMA amarelo"
+
+
+def test_linhas_verificacao_sem_dados_levanta():
+    ev, of = _3dez()
+    with pytest.raises(ValueError, match="verificação incompleta"):
+        texto.linhas_verificacao([ev], _publicadas([ev], of), {})
+
+
 # ------------------------------------------------------------------------- regras
 @pytest.mark.parametrize("nome", ["3dez", "temporal", "vermelho", "madeira", "chuva1h", "frio",
                                   "grande", "enorme"])

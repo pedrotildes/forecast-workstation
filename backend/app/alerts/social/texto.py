@@ -31,6 +31,9 @@ P_SAIDA = round(100 * DEFAULTS["p_watch"])     # % abaixo da qual um evento deix
 
 _MESES = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto",
           "setembro", "outubro", "novembro", "dezembro"]
+_MESES_ABREV = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov",
+                "dez"]
+MAX_LINHAS = 4                # linhas da capa «Como correu» (publicador)
 _ARTIGO = {"vento": "o", "chuva": "a", "chuva1h": "a", "calor": "o", "frio": "o", "mar": "a",
            "neve": "a", "trovoada": "as", "nevoeiro": "o"}
 _VARIOS = "🌀"                 # ícone do título de uma situação com vários fenómenos
@@ -525,16 +528,12 @@ def _como_correu(phen: str, ev: dict | None, pubs: list[tuple[dt.datetime, dict]
     else:
         r = escolha.resumo_fenomeno(ev, [])
         code, n, crit, dias, t0 = r["area"], None, "laranja", list(ev["days"]), None
-    if not dias or any(not isinstance((verif or {}).get(d), dict) for d in dias):
-        raise ValueError("verificação incompleta")   # sem o registo do dia não há veredicto
+    _exigir_dias(dias, verif)
     if code not in frases.AREA:
         return " ".join(partes), None
     em = _em(code)
-    linhas = [(((verif or {}).get(d) or {}).get("types", {}).get(tipo, {}).get("rows", {})
-               .get(code) or {}) for d in dias]
-    nivel = max((x.get("ipma") for x in linhas), key=lambda v: _GRAU_IPMA.get(v, 0),
-                default=None)
-    nivel = nivel if nivel in _GRAU_IPMA else None
+    linhas = _linhas_area(tipo, code, dias, verif)
+    nivel = _nivel_ipma(linhas)
     if _GRAU_IPMA[nivel] >= _GRAU_IPMA["orange"]:
         s = f"O IPMA chegou ao {_NOME_IPMA[nivel]} {em}"
         primeiro = _primeiro_aviso(tipo, code, dias, linhas, avisos) if t0 is not None else None
@@ -554,11 +553,35 @@ def _como_correu(phen: str, ev: dict | None, pubs: list[tuple[dt.datetime, dict]
                       if alto else
                       "A previsão ficou abaixo do que aconteceu." if chegou else
                       f"Não chegou ao {crit}, como a probabilidade indicava.")
-    obs = [(d, x["obs"]) for d, x in zip(dias, linhas) if x.get("obs")]
-    if obs:
-        partes.append("Observado: " + (obs[0][1] if len(obs) == 1 else "; ".join(
-            f"dia {dt.date.fromisoformat(d).day}, {o}" for d, o in obs)) + ".")
+    if (o := _observado(dias, linhas)):
+        partes.append(f"Observado: {o}.")
     return " ".join(partes), code
+
+
+def _exigir_dias(dias: list[str], verif) -> None:
+    if not dias or any(not isinstance((verif or {}).get(d), dict) for d in dias):
+        raise ValueError("verificação incompleta")   # sem o registo do dia não há veredicto
+
+
+def _linhas_area(tipo: str, code: str, dias: list[str], verif) -> list[dict]:
+    """A linha de ``code`` em cada dia, nos registos de dia de verify (``{}`` sem linha)."""
+    return [(((verif or {}).get(d) or {}).get("types", {}).get(tipo, {}).get("rows", {})
+             .get(code) or {}) for d in dias]
+
+
+def _nivel_ipma(linhas: list[dict]) -> str | None:
+    """O nível mais alto do aviso do IPMA nesses dias (``yellow``, ``orange``, ``red`` ou None)."""
+    nivel = max((x.get("ipma") for x in linhas), key=lambda v: _GRAU_IPMA.get(v, 0),
+                default=None)
+    return nivel if nivel in _GRAU_IPMA else None
+
+
+def _observado(dias: list[str], linhas: list[dict]) -> str:
+    obs = [(d, x["obs"]) for d, x in zip(dias, linhas) if x.get("obs")]
+    if not obs:
+        return ""
+    return obs[0][1] if len(obs) == 1 else "; ".join(
+        f"dia {dt.date.fromisoformat(d).day}, {o}" for d, o in obs)
 
 
 def _forma_publicada(entrada: dict) -> str:
@@ -571,7 +594,8 @@ def _forma_publicada(entrada: dict) -> str:
     return "completa"
 
 
-def _verificacao(pares, dias: list[str], oficiais, publicadas, verif, avisos) -> str:
+def _entradas(publicadas) -> list[tuple[dt.datetime, dict]]:
+    """``(quando, fenómenos do registo)`` das publicações completas e atualizações, por ordem."""
     entradas = []
     for p in publicadas or []:
         if _forma_publicada(p) not in ("completa", "atualizacao"):
@@ -581,11 +605,23 @@ def _verificacao(pares, dias: list[str], oficiais, publicadas, verif, avisos) ->
         if t is not None and isinstance(fen, dict):
             entradas.append((t, fen))
     entradas.sort(key=lambda x: x[0])
+    return entradas
+
+
+def _phens_verificados(pares, entradas) -> list[str]:
+    """Os fenómenos de que fala a verificação: os publicados, do mais grave ao menos grave (sem
+    publicações, os dos eventos)."""
     por_phen = {ev["phen"]: ev for ev, _ in pares}
     phens = [p for p in por_phen if any(p in f for _, f in entradas)] if entradas else \
         list(por_phen)
     phens += [p for _, f in entradas for p in f if p not in phens and p in frases.NOME]
-    phens = list(dict.fromkeys(phens))
+    return list(dict.fromkeys(phens))
+
+
+def _verificacao(pares, dias: list[str], oficiais, publicadas, verif, avisos) -> str:
+    entradas = _entradas(publicadas)
+    por_phen = {ev["phen"]: ev for ev, _ in pares}
+    phens = _phens_verificados(pares, entradas)
     if not phens:
         raise ValueError("uma verificação sem eventos nem publicações")
     dias = dias or sorted({d for _, f in entradas for p in phens
@@ -602,6 +638,61 @@ def _verificacao(pares, dias: list[str], oficiais, publicadas, verif, avisos) ->
         if txt:
             pars.append(f"{frases.ICONE[p]} {frases.NOME[p]}\n{txt}" if len(phens) > 1 else txt)
     return "\n\n".join(pars + [FECHO, _hashtags(phens, codes, dias, oficiais)])
+
+
+def linhas_verificacao(evs: list[dict], publicadas: list[dict] | None, verif: dict | None,
+                       ) -> list[str]:
+    """As linhas da capa «Como correu» (no máximo 4), com os números da verificação.
+
+    Um fenómeno: «Publicámos: Guarda 64 % · 3 dez, 8h41» (a primeira publicação, hora de
+    Lisboa), «IPMA: aviso amarelo» ou «IPMA: sem aviso», e «Observado: …» quando houver. Vários:
+    uma linha por fenómeno, «Vento forte: 82 % → IPMA laranja», pela ordem do texto. O nível do
+    IPMA é o da área publicada, nos dias do evento. Sem o registo de um desses dias levanta
+    ValueError («verificação incompleta»), como ``texto``."""
+    pares = _ordem(evs)
+    entradas = _entradas(publicadas)
+    por_phen = {ev["phen"]: ev for ev, _ in pares}
+    phens = _phens_verificados(pares, entradas)
+    itens = []
+    for p in phens:
+        ev = por_phen.get(p)
+        pubs = [(t, f[p]) for t, f in entradas if isinstance(f.get(p), dict)]
+        if pubs:
+            t0, r0 = pubs[0]
+            code, n, vermelho = r0.get("area"), r0.get("numero"), r0.get("nivel") == "vermelho"
+            dias = list((ev or {}).get("days") or pubs[-1][1].get("dias") or [])
+        elif ev is not None:
+            r = escolha.resumo_fenomeno(ev, [])
+            t0, code, n, vermelho, dias = None, r["area"], None, False, list(ev["days"])
+        else:
+            continue
+        if code not in frases.AREA:
+            continue
+        _exigir_dias(dias, verif)
+        linhas = _linhas_area(IPMA_TYPE[p], code, dias, verif)
+        itens.append((p, t0, code, n, vermelho, _nivel_ipma(linhas), _observado(dias, linhas)))
+    if not itens:
+        return []
+
+    def ipma(nivel: str | None) -> str:
+        return f"aviso {_NOME_IPMA[nivel]}" if nivel else "sem aviso"
+
+    if len(phens) == 1:
+        _, t0, code, n, vermelho, nivel, obs = itens[0]
+        out = []
+        if t0 is not None and n is not None:
+            l0 = _lisboa(t0)
+            out.append(f"Publicámos: {frases.AREA[code][0]} {_pc(n)} %"
+                       + (" (nível vermelho)" if vermelho else "")
+                       + f" · {l0.day} {_MESES_ABREV[l0.month - 1]}, {escolha._hora(l0)}")
+        out.append(f"IPMA: {ipma(nivel)}")
+        if obs:
+            out.append(f"Observado: {obs}")
+        return out[:MAX_LINHAS]
+    return [f"{frases.NOME[p]}: "
+            + (f"{_pc(n)} %{' (nível vermelho)' if vermelho else ''} → " if n is not None else "")
+            + f"IPMA {ipma(nivel).removeprefix('aviso ')}"
+            for p, _, _, n, vermelho, nivel, _ in itens][:MAX_LINHAS]
 
 
 # ------------------------------------------------------------------------- entrada
