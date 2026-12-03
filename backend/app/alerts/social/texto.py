@@ -338,19 +338,27 @@ def _areas_ipma(phens: list[str], dias: list[str], oficiais) -> list[str]:
 
 
 def _ipma_compacta(phens: list[str], dias: list[str], oficiais) -> str:
-    """A frase do IPMA em poucas palavras, para um texto que não cabe de outra maneira: por
-    tipo, o nível mais alto e em quantas áreas («aviso laranja de vento em 12 áreas»)."""
-    por_tipo: dict[str, dict[str, set]] = {}
+    """A frase do IPMA em poucas palavras, para um texto longo: por tipo, o nível mais alto e
+    em quantas áreas, e os níveis abaixo dele («aviso laranja de vento em 5 áreas (e amarelo
+    em 7)»). Cada área conta uma vez, no nível mais alto que tem."""
+    por_tipo: dict[str, dict[str, str]] = {}
     for tipo, nivel, area in _avisos_ipma(phens, dias, oficiais):
-        por_tipo.setdefault(tipo, {}).setdefault(nivel, set()).add(area)
+        maior = por_tipo.setdefault(tipo, {})
+        if _GRAU_IPMA[nivel] > _GRAU_IPMA.get(maior.get(area), 0):
+            maior[area] = nivel
     if not por_tipo:
         return escolha.frase_ipma(phens, dias, oficiais, False)
     partes = []
-    for tipo, niveis in por_tipo.items():
-        topo = max(niveis, key=_GRAU_IPMA.__getitem__)
-        n = len(niveis[topo])
-        partes.append(f"aviso {_NOME_IPMA[topo]} de {tipo.lower()} em {n} "
-                      f"{'área' if n == 1 else 'áreas'}")
+    for tipo, maior in por_tipo.items():
+        conta = {nv: sum(1 for x in maior.values() if x == nv)
+                 for nv in ("red", "orange", "yellow")}
+        niveis = [nv for nv in conta if conta[nv]]
+        n = conta[niveis[0]]
+        s = (f"aviso {_NOME_IPMA[niveis[0]]} de {tipo.lower()} em {n} "
+             f"{'área' if n == 1 else 'áreas'}")
+        if niveis[1:]:
+            s += " (e " + ", ".join(f"{_NOME_IPMA[nv]} em {conta[nv]}" for nv in niveis[1:]) + ")"
+        partes.append(s)
     return f"O IPMA tem {_lista(partes)}."
 
 
@@ -402,15 +410,17 @@ def _completa(pares, dias: list[str], oficiais, ref: dict | None, atualizacao: b
         return "\n\n".join(pars + [FECHO, tags])
 
     # Se passar do limite, encurtam-se os fenómenos secundários, do menos grave para o mais
-    # grave: primeiro os valores, depois os modelos, depois as áreas em vigilância. Se ainda não
-    # couber (uma situação muito grande, com muitos avisos do IPMA), saem a seguir a evolução e
-    # a nota dos secundários, a frase do mecanismo, os blocos secundários inteiros e a nota do
-    # principal; por fim, a frase do IPMA passa à forma compacta. O bloco do principal e o fecho
-    # ficam sempre inteiros. Se nem assim couber, ``texto`` levanta ValueError.
+    # grave: primeiro os valores, depois os modelos, depois as áreas em vigilância. A seguir a
+    # frase do IPMA passa à forma compacta (os nossos blocos valem mais do que o pormenor dos
+    # avisos por área). Se ainda não couber, saem a evolução e a nota dos secundários, a frase
+    # do mecanismo, os blocos secundários inteiros e a nota do principal. O bloco do principal e
+    # o fecho ficam sempre inteiros. Se nem assim couber, ``texto`` levanta ValueError.
     sec = [b["phen"] for b in blocos[1:]][::-1]
-    passos = ([(p, k) for k in ("valores", "modelos", "vig", "evol", "nota") for p in sec]
+    passos = ([(p, k) for k in ("valores", "modelos", "vig") for p in sec]
+              + [(principal, "ipma")]
+              + [(p, k) for k in ("evol", "nota") for p in sec]
               + [(principal, "mecanismo")] + [(p, "bloco") for p in sec]
-              + [(principal, "nota"), (principal, "ipma")])
+              + [(principal, "nota")])
     cortes: set = set()
     t = montar(cortes)
     for passo in passos:

@@ -347,8 +347,8 @@ def test_encurta_por_ordem(monkeypatch):
 
 
 def test_encurta_caso_extremo(monkeypatch):
-    """Seis fenómenos e avisos do IPMA de cinco tipos: os blocos secundários saem, do menos
-    grave para o mais grave, mas o principal, o IPMA e o fecho ficam inteiros."""
+    """Seis fenómenos e avisos do IPMA de cinco tipos: a frase do IPMA passa à forma compacta
+    antes de se cortar qualquer bloco; o principal e o fecho ficam inteiros."""
     evs, avisos = _grande(extremo=True)
     monkeypatch.setattr(texto, "LIMITE", 10 ** 6)
     principal = _bloco_principal(texto.texto(evs, "completa", avisos))
@@ -356,11 +356,10 @@ def test_encurta_caso_extremo(monkeypatch):
     t = texto.texto(evs, "completa", avisos)
     assert len(t) <= 2200
     ipma = escolha.frase_ipma([e["phen"] for e in evs], [dia(7), dia(8)], avisos, False)
-    assert ipma in t and len(ipma) > 800
+    assert ipma not in t and "O IPMA tem aviso laranja de vento em 5 áreas (e amarelo em 4)" in t
     assert principal in t
     assert "\n💨 Vento forte\n" in t and "Dos 4 modelos determinísticos" in t
-    assert "\n🌧️ Chuva forte\n" in t                  # o secundário mais grave fica
-    assert "\n☔ Chuva intensa\n" not in t             # o menos grave sai primeiro
+    assert "\n🌧️ Chuva forte\n" in t and "\n☔ Chuva intensa\n" in t
     assert t.split("\n")[0].startswith("🌀 Vento forte, chuva forte, agitação marítima, neve, ")
     _regras(t)
 
@@ -411,6 +410,11 @@ def test_temporal_largo_cabe(monkeypatch):
             assert bloco.count("\n• ") <= 3
     assert "\n💨 Vento forte\n" in t
     assert "• Viana do Castelo 95 %\n• Braga 93 %\n• Porto 91 %" in t
+    # os nossos blocos ficam; o que encurta é a frase do IPMA
+    assert "\n🌧️ Chuva forte\n" in t and "\n🌊 Agitação marítima\n" in t
+    assert ("O IPMA tem aviso laranja de vento em 12 áreas (e amarelo em 6), aviso laranja de "
+            "precipitação em 6 áreas (e amarelo em 4) e aviso laranja de agitação marítima em 4 "
+            "áreas (e amarelo em 3).") in t
     # o título diz onde estão todas as áreas confirmadas, não só as três da lista
     assert t.split("\n")[0].startswith(
         "🌀 Vento forte, chuva forte e agitação marítima no Norte, Centro e Sul · ")
@@ -434,15 +438,19 @@ def _sem_ipma_completo(t, evs, avisos):
     return escolha.frase_ipma([e["phen"] for e in evs], texto._dias(evs), avisos, False) not in t
 
 
-def test_ipma_compacto_so_no_fim(monkeypatch):
-    # nos textos que cabem, a frase do IPMA vai sempre inteira
+def test_ipma_compacto_antes_de_cortar_blocos(monkeypatch):
+    # nos textos que cabem sem ela, a frase do IPMA vai sempre inteira
     for nome, (evs, of) in _cenarios().items():
-        t = texto.texto(evs, "completa", of)
-        assert not _sem_ipma_completo(t, evs, of), nome
+        if nome != "enorme":
+            t = texto.texto(evs, "completa", of)
+            assert not _sem_ipma_completo(t, evs, of), nome
     evs, avisos = _grande(extremo=True)
-    compacta = ("O IPMA tem aviso laranja de vento em 5 áreas, aviso laranja de precipitação em 3 "
-                "áreas, aviso laranja de agitação marítima em 3 áreas, aviso laranja de neve em 3 "
-                "áreas e aviso laranja de trovoada em 2 áreas.")
+    compacta = ("O IPMA tem aviso laranja de vento em 5 áreas (e amarelo em 4), aviso laranja de "
+                "precipitação em 3 áreas (e amarelo em 2), aviso laranja de agitação marítima em 3 "
+                "áreas (e amarelo em 3), aviso laranja de neve em 3 áreas (e amarelo em 2) e aviso "
+                "laranja de trovoada em 2 áreas (e amarelo em 1).")
+    blocos = ["\n🌧️ Chuva forte\n", "\n🌊 Agitação marítima\n", "\n❄️ Neve\n",
+              "\n⛈️ Trovoadas fortes\n", "\n☔ Chuva intensa\n"]
     monkeypatch.setattr(texto, "LIMITE", 10 ** 6)
     cheio = texto.texto(evs, "completa", avisos)
     principal = _bloco_principal(cheio)
@@ -453,24 +461,31 @@ def test_ipma_compacto_so_no_fim(monkeypatch):
             t = texto.texto(evs, "completa", avisos)
         except ValueError:
             break
-        assert len(t) <= lim
-        if _sem_ipma_completo(t, evs, avisos):
+        assert len(t) <= lim and principal in t
+        compacto = _sem_ipma_completo(t, evs, avisos)
+        if compacto:
             usada += 1
             assert compacta in t
-            # só depois de todos os outros cortes
-            assert frases.MECANISMO["vento"] not in t
-            assert "\n🌧️ Chuva forte\n" not in t and "\n☔ Chuva intensa\n" not in t
-            assert principal in t
+            # depois dos valores, dos modelos e das áreas em vigilância dos secundários
+            assert t.count("Valores previstos") == 1
+            assert t.count("modelos determinísticos que acompanhamos") == 1
+            assert not any(b in t for b in SEC_VIG)
+        # e antes de tudo o resto: evolução, notas, mecanismo e blocos dos secundários
+        if (t.count("na previsão mais recente") < 6 or t.count("Nota:") < 3
+                or frases.MECANISMO["vento"] not in t or not all(b in t for b in blocos)):
+            assert compacto, lim
     assert usada
+    monkeypatch.setattr(texto, "LIMITE", 2200)
+    t = texto.texto(evs, "completa", avisos)
+    assert compacta in t and all(b in t for b in blocos)
     um = evento("vento", [dia(7)], {"MCN": 0.7}, "laranja")
     aviso = [_aviso("MCN", "Vento", "yellow", "2026-12-07T00:00:00", "2026-12-07T18:00:00")]
     monkeypatch.setattr(texto, "LIMITE", 10 ** 6)
-    curto = (texto.texto([um], "completa", aviso)
-             .replace(frases.MECANISMO["vento"] + "\n\n", "")
-             .replace(escolha.frase_ipma(["vento"], [dia(7)], aviso, False),
-                      "O IPMA tem aviso amarelo de vento em 1 área."))
+    curto = texto.texto([um], "completa", aviso).replace(
+        escolha.frase_ipma(["vento"], [dia(7)], aviso, False),
+        "O IPMA tem aviso amarelo de vento em 1 área.")
     monkeypatch.setattr(texto, "LIMITE", len(curto))
-    assert texto.texto([um], "completa", aviso) == curto
+    assert texto.texto([um], "completa", aviso) == curto      # o mecanismo fica
 
 
 def test_impossivel_levanta(monkeypatch):
