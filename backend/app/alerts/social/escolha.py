@@ -171,6 +171,8 @@ def _recortar_fenomeno(r: dict, desde: str) -> dict:
             niveis = [v.get("nivel") for v in vivas.values() if isinstance(v, dict)
                       and v.get("nivel") in _GRAVIDADE]
             r2["nivel"] = max(niveis, key=_GRAVIDADE.get, default="vigilancia")
+            if r.get("cor"):          # a cor acompanha o nível que fica
+                r2["cor"] = "vermelho" if r2["nivel"] == "vermelho" else "laranja"
     if r2.get("numero") is not None:
         cor = r.get("cor") or ("vermelho" if r.get("nivel") == "vermelho" else "laranja")
         if (r2.get("nivel") == "vermelho") != (cor == "vermelho"):

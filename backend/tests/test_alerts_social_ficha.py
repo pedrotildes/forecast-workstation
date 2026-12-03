@@ -583,7 +583,7 @@ def test_capa_como_correu(tmp_path, monkeypatch):
     linhas = texto.linhas_verificacao([ev], pub, verif)
     assert linhas[0] == "Publicámos: Guarda 82 % · 3 dez, 20h41"
     t = texto.texto([ev], "verificacao", of, publicadas=pub, verif=verif, avisos={})
-    assert "82 %" in t and "O nível laranja não chegou: a previsão ficou acima" in t
+    assert "82 %" in t and "não chegou ao laranja. A previsão ficou acima" in t
     resumo = escolha.resumo_situacao([ev], of)
     capa = F.ficha([ev], "verificacao", of, {}, t, resumo, AGORA, linhas=linhas)[0]["capa"]
     assert capa["titulo"] == "Como correu: nevoeiro persistente"
@@ -712,3 +712,42 @@ def test_regiao_com_mais_areas():
     assert F._regiao(ev) == "portugal"                       # empate: continente primeiro
     ev = evento("vento", [dia(7)], {"MCN": 0.7, "AOC": 0.9}, "laranja")
     assert F._regiao(ev) == "madeira"
+
+
+def test_dia_vermelho_passado_nao_da_baixou():
+    """Passado o dia vermelho, o que fica é laranja: a atualização não é «a previsão baixou»."""
+    ev = evento("vento", [dia(7), dia(8)], {"Porto": 0.9, "Braga": 0.8}, "vermelho")
+    ev["areas"][codigo("Porto")].update(status="vermelho", conf_days=[dia(7)], peak_day=dia(7))
+    ev["areas"][codigo("Braga")].update(status="laranja", conf_days=[dia(8)], p_r=0.0,
+                                        peak_day=dia(8))
+    ref = escolha.resumo_situacao([ev], [])
+    ev2 = copy.deepcopy(ev)
+    ev2["level"] = "laranja"
+    ev2["areas"][codigo("Porto")].update(status="vigilancia", conf_days=[])
+    cur = escolha.resumo_situacao([ev2], [])
+    r0 = escolha.recortar(ref, dia(8), cur)["fenomenos"]["vento"]
+    assert r0["nivel"] == "laranja" and r0["cor"] == "laranja"
+    assert not F._baixou(r0, cur["fenomenos"]["vento"])
+    assert not F._baixou({**r0, "numero": None, "cor": "vermelho"}, cur["fenomenos"]["vento"])
+
+
+def test_tendencia_social_mantem_area_principal(tmp_path, monkeypatch):
+    """O corte a 6 entradas da legenda nunca deixa de fora a área principal (num evento
+    vermelho, a de maior p_r) mesmo quando não está entre as de maior p_o."""
+    nomes = ["Porto", "Braga", "Viana do Castelo", "Aveiro", "Coimbra", "Leiria"]
+    ev = evento("vento", [dia(7)], {n: 0.9 - 0.05 * i for i, n in enumerate(nomes)}, "vermelho")
+    ev["last_run"] = "2026-12-06T12:00:00"
+    ev["areas"][codigo("Leiria")]["p_r"] = 0.95        # a principal: a última das seis em p_o
+    for run in ("2026120600", "2026120612"):
+        d = tmp_path / "runs" / run
+        d.mkdir(parents=True)
+        sig = {"signals": {"vento": {dia(7): {c: {"p_o": a["p_o"], "p_r": a["p_r"]}
+                                                for c, a in ev["areas"].items()}}}}
+        (d / "signals.json").write_text(json.dumps(sig))
+    monkeypatch.setattr(figures, "RUNS_DIR", tmp_path / "runs")
+    figs, real = [], figures._fig_png
+    monkeypatch.setattr(figures, "_fig_png", lambda fig: figs.append(fig) or real(fig))
+    figures.trend(ev, social=True)
+    rotulos = [t.get_text() for t in figs[-1].axes[0].get_legend().get_texts()]
+    assert len(rotulos) <= 6
+    assert "Leiria" in rotulos and "Leiria (vermelho)" in rotulos

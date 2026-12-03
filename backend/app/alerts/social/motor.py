@@ -245,8 +245,8 @@ class _Motor:
         entregas = sit.get("entregas") or []
         ult = entregas[-1] if entregas else None
         ok, ref_pub = self.referencia(serie, pub, entregas)
-        if not ok:
-            return []
+        if not ok and not forcado:
+            return []                 # uma completa forçada não precisa da referência
         # o tempo a passar não é uma mudança: compara-se só o que ainda vem (escolha.recortar)
         desde = self.desde(evs)
         cur_r = escolha.recortar(cur, desde)
@@ -299,7 +299,15 @@ class _Motor:
         # o registo leva os números da run mais recente (um evento cancelado: nenhum)
         resumo = escolha.na_ultima_run(escolha.resumo_situacao(evs, self.oficiais), evs)
         if pub:
-            verif = self.verificavel(serie, evs, pub)
+            verif = None
+            if texto._entradas(pub) or not any(
+                    texto._forma_publicada(p) in ("completa", "atualizacao") for p in pub
+                    if isinstance(p, dict)):
+                verif = self.verificavel(serie, evs, pub)
+            else:
+                _uma_vez(self.log, f"verif-registo:{serie}",
+                         f"isoline: {serie}: nenhuma publicação com registo utilizável; "
+                         "sem verificação nesta série")
             if verif is not None:
                 # depois da verificação, um cancelamento por entregar já não faz sentido
                 return await self.entregar(serie, evs, "verificacao", resumo, ref=ref_pub,

@@ -663,7 +663,9 @@ def test_verificacao():
                                 "quinta-feira, 3 de dezembro")
     assert "A 3 de dezembro às 8h41 publicámos 64 % para a Guarda." in t
     assert "O IPMA teve aviso amarelo na Guarda, não chegou ao laranja." in t
-    assert "O nível laranja não chegou: a previsão ficou acima do que aconteceu." in t
+    assert "O IPMA teve aviso amarelo na Guarda, não chegou ao laranja. A previsão ficou acima do " \
+           "que aconteceu." in t
+    assert "O nível laranja não chegou" not in t
     assert "fc_p" not in t and "86 %" not in t
     assert "Observado" not in t
     _regras(t)
@@ -877,3 +879,46 @@ def test_validador_do_publicador(monkeypatch):
             e2 = [_cancelado(e) for e in evs] if forma == "cancelamento" else evs
             t = texto.texto(e2, forma, of, ref=ref, **kw)
             assert proposta.validar_texto(t, "previsao") is None, (nome, forma)
+
+
+def test_observado_com_virgula_na_estacao():
+    """A estação com «, » no nome não parte o valor observado da capa (só depois de «)»)."""
+    obs = "rajada 131 km/h (Madeira, Funchal), rajada 120 km/h (Lisboa, Relógio)"
+    assert texto._observado_curto([{"obs": obs}]) == "rajada 131 km/h (Madeira, Funchal)"
+    assert texto._observado_curto([{"obs": "rajada 90 km/h (Cabo Carvoeiro); x"}]) == \
+        "rajada 90 km/h (Cabo Carvoeiro)"
+
+
+def test_verificacao_sem_repeticao():
+    """3 dez: o aviso amarelo já disse «não chegou ao laranja»: o veredicto não o repete."""
+    ev, of = _3dez()
+    t = texto.texto([ev], "verificacao", [], publicadas=_publicadas([ev], of),
+                    verif=_verif([ev], ipma="yellow"), avisos={})
+    assert t.lower().count("não chegou ao laranja") == 1
+    assert "não chegou ao laranja. A previsão ficou acima do que aconteceu." in t
+    assert "O nível laranja não chegou" not in t
+    t = texto.texto([ev], "verificacao", [], publicadas=_publicadas([ev], of),
+                    verif=_verif([ev], ipma=None), avisos={})
+    assert "O nível laranja não chegou: a previsão ficou acima do que aconteceu." in t
+
+
+@pytest.mark.parametrize("registo", [["x"], "x", 3, None])
+def test_verificacao_ignora_registo_invalido(registo):
+    ev, of = _3dez()
+    pub = [{"id": "manual-x", "quando": "2026-12-03T07:00:00Z", "registo": registo}]
+    pub += _publicadas([ev], of)
+    assert len(texto._entradas(pub)) == 1
+    t = texto.texto([ev], "verificacao", [], publicadas=pub, verif=_verif([ev]), avisos={})
+    assert "publicámos 64 % para a Guarda" in t
+    assert texto._entradas(pub[:1]) == []
+
+
+def test_obs_text_nao_mexe_no_nome():
+    """A vírgula decimal só nos números, nunca no nome da estação («S. Miguel»)."""
+    from app.alerts import verify
+    assert verify.obs_text("Tempo Quente", {"tmax": [38.5, "S. Miguel"]}) == \
+        "máxima horária 38,5 °C (S. Miguel)"
+    assert verify.obs_text("Tempo Frio", {"tmin": [-1.2, "Sra. Monte"]}) == \
+        "mínima horária -1,2 °C (Sra. Monte)"
+    assert verify.obs_text("Tempo Quente", {"tmax": [38.5, "Guarda"]}) == \
+        "máxima horária 38,5 °C (Guarda)"

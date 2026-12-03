@@ -470,6 +470,14 @@ def trend(ev: dict, social: bool = False) -> bytes | None:
     if len(runs) < 2:
         return None
     codes = [c for c, a in ev["areas"].items() if a["status"] in ("laranja", "vermelho")][:5] or _top_areas(ev, 3)
+    principal = None
+    if social:      # the principal area (the one the cover names) always stays in the legend
+        pool = [c for c, a in ev["areas"].items() if a["status"] in ("laranja", "vermelho")] \
+            or list(ev["areas"])
+        chave = "p_r" if ev.get("level") == "vermelho" else "p_o"
+        principal = max(pool, key=lambda c: ev["areas"][c].get(chave) or 0.0, default=None)
+        if principal is not None and principal not in codes:
+            codes = codes + [principal]
     series = {c: ([], []) for c in codes}
     xs = []
     for r in runs:
@@ -489,13 +497,16 @@ def trend(ev: dict, social: bool = False) -> bytes | None:
     cols = ["#d62828", "#f77f00", "#1d3557", "#2a9d8f", "#6a4c93"]
     if social:      # for the public: at most 6 legend entries (the top areas), no jargon
         vermelho = {c: max(series[c][1]) >= 5 for c in codes}
-        keep, n = [], 0
+        keep = {principal} if principal in series else set()
+        n = sum(1 + vermelho[c] for c in keep)
         for c in codes:
+            if c in keep:
+                continue
             n += 1 + vermelho[c]
             if keep and n > 6:
                 break
-            keep.append(c)
-        codes = keep
+            keep.add(c)
+        codes = [c for c in codes if c in keep]
     for i, c in enumerate(codes):
         name = by_code()[c].name
         ax.plot(xs, series[c][0], "-o", color=cols[i % 5], lw=2, ms=5,

@@ -586,7 +586,8 @@ def _como_correu(phen: str, ev: dict | None, pubs: list[tuple[dt.datetime, dict]
         chegou = _GRAU_IPMA[nivel] >= _GRAU_IPMA["red" if crit == "vermelho" else "orange"]
         ja_dito = nivel == "yellow" and crit == "laranja"       # «…, não chegou ao laranja.»
         partes.append("A previsão acertou." if alto and chegou else
-                      f"O nível {crit} não chegou: a previsão ficou acima do que aconteceu."
+                      ("A previsão ficou acima do que aconteceu." if ja_dito else
+                       f"O nível {crit} não chegou: a previsão ficou acima do que aconteceu.")
                       if alto else
                       "A previsão ficou abaixo do que aconteceu." if chegou else
                       "Foi o que a probabilidade indicava." if ja_dito else
@@ -629,7 +630,7 @@ def _observado_curto(linhas: list[dict]) -> str:
     """O primeiro valor observado («rajada 131 km/h (Cabo Carvoeiro)»), para uma linha curta da
     capa; sem o local quando fica comprido."""
     o = next((x["obs"] for x in linhas if x.get("obs")), "")
-    o = o.split("; ")[0].split(", ")[0]
+    o = re.split(r"(?<=\)), |; ", o)[0]      # só um «, » depois de «)»: há estações com «, »
     return re.sub(r" \([^)]*\)$", "", o) if len(o) > MAX_OBSERVADO else o
 
 
@@ -647,12 +648,13 @@ def _entradas(publicadas) -> list[tuple[dt.datetime, dict]]:
     """``(quando, fenómenos do registo)`` das publicações completas e atualizações, por ordem."""
     entradas = []
     for p in publicadas or []:
+        if not isinstance(p, dict):
+            continue
         if _forma_publicada(p) not in ("completa", "atualizacao"):
             continue
         t = _instante(p.get("quando", ""))
-        fen = ((p.get("registo") or {}).get("fenomenos") or {})
-        if t is not None and isinstance(fen, dict):
-            entradas.append((t, fen))
+        if t is not None and escolha.registo_valido(p.get("registo")):
+            entradas.append((t, p["registo"]["fenomenos"]))
     entradas.sort(key=lambda x: x[0])
     return entradas
 

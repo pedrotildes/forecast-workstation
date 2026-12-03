@@ -360,6 +360,11 @@ def obs_level(typ: str, code: str, o: dict) -> str | None:
     return lv
 
 
+def _virgula(v: float) -> str:
+    """Um valor com uma casa decimal e vírgula decimal (só o número, nunca o nome da estação)."""
+    return f"{v:.1f}".replace(".", ",")
+
+
 def obs_text(typ: str, o: dict) -> str:
     if not o:
         return ""
@@ -378,9 +383,9 @@ def obs_text(typ: str, o: dict) -> str:
             parts.append(f"vento médio {o['wind'][0]:.0f} km/h ({o['wind'][1]})")
         return ", ".join(parts)
     if typ == "Tempo Quente" and o.get("tmax"):
-        return f"máxima horária {o['tmax'][0]:.1f} °C ({o['tmax'][1]})".replace(".", ",")
+        return f"máxima horária {_virgula(o['tmax'][0])} °C ({o['tmax'][1]})"
     if typ == "Tempo Frio" and o.get("tmin"):
-        return f"mínima horária {o['tmin'][0]:.1f} °C ({o['tmin'][1]})".replace(".", ",")
+        return f"mínima horária {_virgula(o['tmin'][0])} °C ({o['tmin'][1]})"
     if typ == "Nevoeiro" and o.get("fog_h"):
         return f"visibilidade < 1 km durante {o['fog_h'][0]} h ({o['fog_h'][1]})"
     return ""

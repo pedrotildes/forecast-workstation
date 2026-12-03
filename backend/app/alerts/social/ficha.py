@@ -172,6 +172,8 @@ def _baixou(r0: dict, r1: dict) -> bool:
         return g1 < g0
     c0 = r0.get("cor") or "laranja"
     if c0 != r1.get("cor"):
+        if r0.get("numero") is None:
+            return False              # sem número publicado comparável, a cor sozinha não diz
         return r1.get("cor") != "vermelho"
     if r0.get("numero") is None or r1.get("numero") is None or r0.get("teto"):
         return False                  # teto: o número publicado era o de um dia que passou

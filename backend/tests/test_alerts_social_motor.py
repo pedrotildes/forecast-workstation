@@ -384,6 +384,39 @@ def test_registo_inutilizavel_sem_entregas_nao_entrega(amb):
     assert len(avisos) == 1, amb.logs
 
 
+def test_forcar_com_registo_inutil(amb):
+    """Uma completa não precisa da referência: com a única publicação registada à mão sem
+    ``fenomenos`` e sem entregas, ``proposta`` força na mesma (o automático continua a calar)."""
+    ev, of = _3dez()
+    _manual(amb, ev, of)
+    d = json.loads((amb.base / "publicadas.json").read_text(encoding="utf-8"))
+    d["series"][SERIE][0]["registo"] = {"nota": "publicada à mão"}
+    (amb.base / "publicadas.json").write_text(json.dumps(d), encoding="utf-8")
+    assert _passo(amb, _st([ev], of)) == []
+    for forcar in (True, ev["id"]):
+        [pid] = _passo(amb, _st([ev], of), forcar=forcar)
+        assert ".completa." in pid and _proposta(amb.caixa, pid)["renovacao"] is False
+
+
+def test_verificacao_ignora_registo_invalido(amb):
+    """I6: uma publicação com ``registo`` que não é um objeto não deixa a verificação
+    rebentar: sem nenhuma entrada utilizável não se entrega nada, e o registo di-lo uma vez."""
+    ev, of = _3dez()
+    _manual(amb, ev, of)
+    _dia_verificado()
+    for registo in (["x"], "x", 3):
+        d = json.loads((amb.base / "publicadas.json").read_text(encoding="utf-8"))
+        d["series"][SERIE][0]["registo"] = registo
+        (amb.base / "publicadas.json").write_text(json.dumps(d), encoding="utf-8")
+        manha = dt.datetime(2026, 12, 4, 9, 0, tzinfo=UTC)
+        for h in (0, 1):
+            assert _passo(amb, _st([_terminado(ev)], of),
+                          agora=manha + dt.timedelta(hours=h)) == []
+    assert _pastas(amb.caixa) == []
+    assert not any("attribute" in m or "Error" in m for m in amb.logs), amb.logs
+    assert len([m for m in amb.logs if SERIE in m and "registo" in m]) == 1, amb.logs
+
+
 def _cancelado(ev):
     ev = copy.deepcopy(ev)
     ev["status"], ev["level"], ev["last_run"] = "cancelado", None, "2026-12-03T12:00:00"
