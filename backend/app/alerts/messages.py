@@ -204,6 +204,9 @@ def _official_line(ev: dict, official: list[dict]) -> str:
         if lvl in by_lvl:
             names = sorted({ac[c].name if c in ac else c for c in by_lvl[lvl]})
             parts.append(f"{'vermelho' if lvl == 'red' else 'laranja'} em {', '.join(names)}")
+    if not parts and "yellow" in by_lvl:
+        names = sorted({ac[c].name if c in ac else c for c in by_lvl["yellow"]})
+        return f"IPMA: aviso amarelo em {', '.join(names)} (ainda sem laranja ou vermelho)."
     return "IPMA: aviso " + "; ".join(parts) + "."
 
 
@@ -226,8 +229,12 @@ def event_text(ev: dict, kind: str, official: list[dict], why: list[str] | None 
         return (f"🏁 <b>{head} · {esc(P['name'])}</b> ({fmt_days(ev['days'])})\n"
                 f"O período do alerta acabou.")
     lvl_name = "VERMELHO" if level == "vermelho" else "LARANJA"
-    lines = [f"{P['icon']} <b>{head} {lvl_name} · {esc(P['name'])}</b>",
-             f"<b>{fmt_days(ev['days'], True)}</b> · {where(ev)}"]
+    if conf:
+        lines = [f"{P['icon']} <b>{head} {lvl_name} · {esc(P['name'])}</b>",
+                 f"<b>{fmt_days(ev['days'], True)}</b> · {where(ev)}"]
+    else:                                            # every area went down to watch
+        lines = [f"{P['icon']} <b>{head} · desceu para vigilância · {esc(P['name'])}</b>",
+                 f"<b>{fmt_days(ev['days'], True)}</b> · {where(ev, statuses=('vigilancia',))}"]
     if why and kind == "atualizacao":
         lines.append("<i>" + esc("; ".join(why)) + "</i>")
     lines += ["", f"<b>Probabilidade de chegar ao laranja</b> ({ens_label(phen, groups)}):"]
@@ -236,7 +243,8 @@ def event_text(ev: dict, kind: str, official: list[dict], why: list[str] | None 
         lines.append("Em vigilância: " + ", ".join(f"{esc(by_code()[c].name)} {pct(a['p_o'])}"
                                                    for c, a in watch[:8]))
     lines += ["", f"<b>Valores previstos</b> ({value_what(phen)} na área):"]
-    lines += [_values_line(phen, c, a) for c, a in conf[:3]]
+    top = conf[:3] or sorted(watch, key=lambda x: -x[1]["p_o"])[:1]
+    lines += [_values_line(phen, c, a) for c, a in top]
     if phen == "neve":
         lines.append("<i>Neve estimada à altitude de cada faixa a partir da precipitação e da temperatura "
                      "(2 m e 850 hPa) dos modelos: a grelha de 0,25° não chega às serras.</i>")
@@ -253,7 +261,8 @@ def event_text(ev: dict, kind: str, official: list[dict], why: list[str] | None 
         lines.append("<i>Os modelos globais não preveem granizo nem rajadas de trovoada: o índice mede o ambiente "
                      "(instabilidade × cisalhamento do vento) onde os membros dão precipitação. Diz onde as "
                      "trovoadas podem ser severas, não onde cai cada uma.</i>")
-    c0, a0 = conf[0] if conf else (None, None)
+    c0, a0 = (conf[0] if conf else
+              max(watch, key=lambda x: x[1]["p_o"]) if watch else (None, None))
     lines += ["", "<b>Porquê esta certeza</b>"]
     if a0 is not None:
         prev = a0.get("prev_p_o")
