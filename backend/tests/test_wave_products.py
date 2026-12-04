@@ -185,3 +185,21 @@ def test_unit_arrows_have_unit_length(monkeypatch):
     ok = ~np.ma.getmaskarray(ug)
     assert ok.any() and (~ok).any()
     np.testing.assert_allclose(np.hypot(ug[ok], vg[ok]), 1.0, atol=1e-6)
+
+
+@pytest.mark.parametrize("preset", ["ondas", "ondas_periodo"])
+def test_wave_presets_render(preset):
+    from app.maps.compose import PRESETS, build_job, preset_layers
+    from app.maps.render import render_job
+    assert PRESETS[preset]["group"] == "Mar"
+    m = wave_model()
+    job = asyncio.run(build_job(m, RUN, 0, [0], "nea", preset_layers(preset, m)))
+    assert [l["type"] for l in job["layers"]] == ["fill", "contour", "vectors"]
+    assert render_job(job)[0][:4] == b"\x89PNG"
+
+
+def test_wave_preset_in_model_without_waves():
+    from app.maps.compose import build_job, preset_layers
+    m = wave_model(waves=False)                        # AIFS-like: no wave fields
+    with pytest.raises(FieldUnavailable, match="não disponível no"):
+        asyncio.run(build_job(m, RUN, 0, [0], "nea", preset_layers("ondas", m)))

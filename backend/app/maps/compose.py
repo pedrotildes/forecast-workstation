@@ -122,6 +122,15 @@ PRESETS: dict[str, dict] = {
     "tapp": {"name": "Temperatura aparente + pressão MSL", "group": "Dinâmica", "layers": [
         {"type": "fill", "var": "tapp"},
         {"type": "contour", "var": "msl", "color": "#222222"}]},
+    # ---- mar (ondas)
+    "ondas": {"name": "Ondas: altura, direção e período", "group": "Mar", "layers": [
+        {"type": "fill", "var": "swh"},
+        {"type": "contour", "var": "wper"},
+        {"type": "vectors", "var": "wavedir", "density": 0.7}]},
+    "ondas_periodo": {"name": "Ondas: período e direção", "group": "Mar", "layers": [
+        {"type": "fill", "var": "wper"},
+        {"type": "contour", "var": "swh"},
+        {"type": "vectors", "var": "wavedir", "density": 0.7}]},
 }
 
 
