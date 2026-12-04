@@ -702,7 +702,7 @@ def _nearest_step(t_peak: dt.datetime, run: dt.datetime, steps: list[int]) -> in
     return step
 
 
-async def synoptic_with_preset(ev: dict, z: dict) -> tuple[bytes, str] | None:
+async def synoptic_with_preset(ev: dict, z: dict, log=None) -> tuple[bytes, str] | None:
     """The synoptic figure and the preset that drew it. For «mar» the wave map is tried on the best run
     and then on the newest 00/12 UTC runs; if no run has waves the usual pressure/rain map is drawn."""
     from ..maps.compose import build_job, preset_layers
@@ -760,9 +760,19 @@ async def synoptic_with_preset(ev: dict, z: dict) -> tuple[bytes, str] | None:
         return render_job(job)[0]
 
     if phen == "mar":
-        cand = [run] + [r for r in (await m.list_runs())[:4] if r.hour in (0, 12) and r != run]
+        cand = [run]
+        try:
+            cand += [r for r in (await m.list_runs())[:4] if r.hour in (0, 12) and r != run]
+        except Exception as e:  # noqa: BLE001 — the wave map is optional; the fallback map still goes out
+            if log:
+                log(f"  sinótico: runs para as ondas: {e}")
         for r in cand:
-            png = await draw(r, preset)
+            try:
+                png = await draw(r, preset)
+            except Exception as e:  # noqa: BLE001
+                if log:
+                    log(f"  sinótico: ondas na run {r:%Y%m%d%H}: {e}")
+                continue
             if png:
                 return png, preset
         png = await draw(run, "sfc_precip")
@@ -772,13 +782,16 @@ async def synoptic_with_preset(ev: dict, z: dict) -> tuple[bytes, str] | None:
 
 
 def used_synoptic_preset(ev: dict, png_path: Path) -> str:
-    """The preset that drew the saved synoptic figure (sibling sinoptico_preset.txt), else the event's default."""
+    """The preset that drew the saved synoptic figure (sibling sinoptico_preset.txt), else what was drawn before it existed."""
     from .social import frases
     try:
         name = (Path(png_path).parent / "sinoptico_preset.txt").read_text().strip()
     except OSError:
         name = ""
-    return name if name in frases.SUBTITULO_SINOPTICO else synoptic_preset(ev)
+    if name in frases.SUBTITULO_SINOPTICO:
+        return name
+    # figures cached before the wave map existed: «mar» was drawn with the pressure/rain map
+    return "sfc_precip" if ev["phen"] == "mar" else synoptic_preset(ev)
 
 
 async def render_all(ev: dict, log=print) -> list[tuple[str, bytes, str]]:
@@ -819,7 +832,7 @@ async def render_all(ev: dict, log=print) -> list[tuple[str, bytes, str]]:
     syn_preset: list[str] = []
 
     async def _syn():
-        r = await synoptic_with_preset(ev, z)
+        r = await synoptic_with_preset(ev, z, log)
         if not r:
             return None
         syn_preset.append(r[1])

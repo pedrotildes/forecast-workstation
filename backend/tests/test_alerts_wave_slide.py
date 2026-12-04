@@ -118,9 +118,51 @@ def test_render_all_caption_ondas(monkeypatch, tmp_path):
 
 def test_used_synoptic_preset_invalid_or_absent(tmp_path):
     ev = _ev()
-    assert figures.used_synoptic_preset(ev, tmp_path / "sinoptico.png") == "ondas"
+    assert figures.used_synoptic_preset(ev, tmp_path / "sinoptico.png") == "sfc_precip"
     (tmp_path / "sinoptico_preset.txt").write_text("lixo")
+    assert figures.used_synoptic_preset(ev, tmp_path / "sinoptico.png") == "sfc_precip"
+    (tmp_path / "sinoptico_preset.txt").write_text("ondas")
     assert figures.used_synoptic_preset(ev, tmp_path / "sinoptico.png") == "ondas"
+    out = tmp_path / "outro"
+    assert figures.used_synoptic_preset({"phen": "neve"}, out / "sinoptico.png") == "t850"
+    assert figures.used_synoptic_preset({"phen": "vento"}, out / "sinoptico.png") == "sfc_precip"
+
+
+def test_synoptic_mar_waves_error_falls_back(monkeypatch):
+    _fake(monkeypatch, {R06})
+    orig = figures.render_job
+
+    def render(job):
+        if job[1] == "ondas":
+            raise RuntimeError("boom")
+        return orig(job)
+
+    monkeypatch.setattr(figures, "render_job", render)
+    logs = []
+    assert asyncio.run(figures.synoptic_with_preset(_ev(), {}, logs.append)) == (b"PNG-sfc_precip", "sfc_precip")
+    assert logs
+
+
+def test_synoptic_mar_build_error_falls_back(monkeypatch):
+    _fake(monkeypatch, {R06})
+
+    async def build_job(model, run, step, steps, region, layers):
+        if layers == "ondas":
+            raise RuntimeError("boom")
+        return (run, layers)
+
+    monkeypatch.setattr("app.maps.compose.build_job", build_job)
+    assert asyncio.run(figures.synoptic_with_preset(_ev(), {})) == (b"PNG-sfc_precip", "sfc_precip")
+
+
+def test_synoptic_mar_list_runs_error(monkeypatch):
+    _fake(monkeypatch, {R06})
+
+    async def list_runs():
+        raise RuntimeError("http")
+
+    monkeypatch.setattr(MODELS["ecmwf"], "list_runs", list_runs, raising=False)
+    assert asyncio.run(figures.synoptic_with_preset(_ev(), {})) == (b"PNG-ondas", "ondas")
 
 
 def test_ficha_mar_slide_subtitle_ondas(tmp_path):
