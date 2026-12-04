@@ -175,7 +175,8 @@ def _draw_wind(ax, lats, lons, u, v, layer, region):
 
 def _unit_grid(ax, lats, lons, u, v, n):
     """Regrid unit vectors onto the quiver grid (as cartopy's ``regrid_shape`` does) and
-    renormalise them to length 1; cells without data (NaN, land) come back masked."""
+    renormalise them to length 1; cells without data (NaN, land) come back masked,
+    including coastal cells where any surrounding source cell is invalid (validity < 0.99)."""
     from cartopy.vector_transform import vector_scalar_to_grid
     ok = np.isfinite(u) & np.isfinite(v)
     extent = ax.get_extent(ax.projection)
@@ -184,7 +185,7 @@ def _unit_grid(ax, lats, lons, u, v, n):
         PC, ax.projection, shape, lons, lats, np.where(ok, u, 0.0), np.where(ok, v, 0.0),
         ok.astype(float), target_extent=extent)
     mag = np.hypot(ug, vg)
-    bad = ~(np.isfinite(mag) & (mag > 1e-6) & (np.nan_to_num(okg) >= 0.5))
+    bad = ~(np.isfinite(mag) & (mag > 1e-6) & (np.nan_to_num(okg) >= 0.99))
     mag = np.where(bad, 1.0, mag)
     return x, y, np.ma.masked_array(ug / mag, bad), np.ma.masked_array(vg / mag, bad)
 

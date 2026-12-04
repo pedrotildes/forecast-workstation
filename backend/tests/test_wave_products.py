@@ -203,3 +203,27 @@ def test_wave_preset_in_model_without_waves():
     m = wave_model(waves=False)                        # AIFS-like: no wave fields
     with pytest.raises(FieldUnavailable, match="não disponível no"):
         asyncio.run(build_job(m, RUN, 0, [0], "nea", preset_layers("ondas", m)))
+
+
+def test_unit_grid_masks_coastal_cells():
+    """A target point between a valid sea cell and a NaN land cell (validity ~0.5) gets no arrow."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from app.maps import render
+    lats = np.linspace(40.0, 41.0, 11)
+    lons = np.linspace(-10.0, -9.0, 11)
+    u = np.ones((11, 11))
+    v = np.zeros((11, 11))
+    u[:, 6:] = np.nan                    # land east of lon -9.5 (sea cell at -9.5, land at -9.4)
+    v[:, 6:] = np.nan
+    ax = plt.axes(projection=render.PC)
+    ax.set_extent([-10.0, -9.0, 40.0, 41.0], crs=render.PC)
+    x, y, ug, vg = render._unit_grid(ax, lats, lons, u, v, 40)
+    plt.close("all")
+    xs = np.asarray(x)
+    xx = xs if xs.ndim == 2 else np.broadcast_to(xs, ug.shape)
+    near = (xx > -9.49) & (xx < -9.41)   # between the last sea cell and the first land cell
+    assert near.any()
+    assert np.ma.getmaskarray(ug)[near].all()
+    assert (~np.ma.getmaskarray(ug)).any()   # open sea keeps its arrows
