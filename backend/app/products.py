@@ -15,7 +15,7 @@ import numpy as np
 from scipy.ndimage import gaussian_filter
 
 from . import dynamics as dyn
-from .grib import Field
+from .grib import Field, regrid_like
 from .models import Domain, FieldUnavailable, Key, Model
 
 G = 9.80665
@@ -458,6 +458,7 @@ class VecVar:
     ref: float                                      # value of the reference arrow
     smooth: float = 0.0
     color: str = "#1b1b1b"
+    unit: bool = False                              # unit arrows (direction only, fixed length)
 
     def info(self, m: Model | None = None) -> dict:
         return {"id": self.id, "name": self.name, "units": self.units, "upper": self.upper,
@@ -484,6 +485,26 @@ def _geo_vec(d: Data):
     return ug * KT, vg * KT
 
 
+def wave_vectors(wdir_deg: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Unit vector towards where the waves go (``wdir`` is where they come from)."""
+    th = np.radians(wdir_deg)
+    return -np.sin(th), -np.cos(th)
+
+
+def _wave_field(name: str):
+    def compute(d: Data) -> np.ndarray:
+        if not d.has(name):
+            raise FieldUnavailable(f"Sem ondas do {d.ctx.model.name} neste run/passo")
+        return d(name)
+    return compute
+
+
+def _wavedir(d: Data):
+    if not d.has("wdir"):
+        raise FieldUnavailable(f"Sem ondas do {d.ctx.model.name} neste run/passo")
+    return wave_vectors(d("wdir"))
+
+
 VECTORS: list[VecVar] = [
     VecVar("qvec", "Q-vectors", "10⁻¹² m² kg⁻¹ s⁻¹", True, lambda c: _k(c, "t", "u", "v"), _qvec,
            ref=2, smooth=1.0),
@@ -493,6 +514,8 @@ VECTORS: list[VecVar] = [
            smooth=0.8),
     VecVar("ivt", "Transporte de vapor (IVT)", "kg m⁻¹ s⁻¹", False, _ivt_needs, ivt_components,
            ref=500, smooth=0.5, color="#0b3c8c"),
+    VecVar("wavedir", "Direção de propagação das ondas", "", False, lambda c: _s(c, "wdir"),
+           _wavedir, ref=1, unit=True, color="#111111"),
 ]
 VEC_BY_ID = {v.id: v for v in VECTORS}
 
@@ -548,6 +571,12 @@ VARS += [
     Var("tmin_anom", "Anomalia da Tmín (normal 1991–2020)", "°C", False, _daily_needs("tmin", True),
         _daily_compute("tmin", True), group="Temperatura diária"),
 ]
+VARS += [
+    Var("swh", "Altura significativa das ondas", "m", False, lambda c: _s(c, "swh"),
+        _wave_field("swh"), group="Mar", available=lambda m: m.has("swh")),
+    Var("wper", "Período da onda dominante", "s", False, lambda c: _s(c, "wper"),
+        _wave_field("wper"), group="Mar", available=lambda m: m.has("wper")),
+]
 VAR_BY_ID = {v.id: v for v in VARS}
 
 
@@ -563,10 +592,13 @@ async def gather(model: Model, run, step: int, steps: list[int], needs: list[Nee
     for key, st in needs:
         by_step.setdefault(st, []).append(key)
     out: dict[Need, Field] = {}
+    ref: Field | None = None
     for st, keys in by_step.items():
         got = await model.fetch(run, st, keys, domain)
         for k, f in got.items():
-            out[(k, st)] = f
+            if ref is None:
+                ref = f                      # waves and atmosphere can come on different grids
+            out[(k, st)] = regrid_like(f, ref.lats, ref.lons)
     return Data(ctx, out)
 
 

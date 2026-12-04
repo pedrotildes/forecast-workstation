@@ -116,3 +116,17 @@ def split_messages(data: bytes) -> Iterator[tuple[dict, bytes]]:
             eccodes.codes_release(h)
         yield hdr, msg
         pos = start + length
+
+
+def regrid_like(f: Field, lats: np.ndarray, lons: np.ndarray) -> Field:
+    """``f`` on the given coordinates: identity when they already match, otherwise bilinear
+    (NaN outside the source grid and wherever a source corner is NaN)."""
+    if (f.lats.shape == lats.shape and f.lons.shape == lons.shape
+            and np.allclose(f.lats, lats) and np.allclose(f.lons, lons)):
+        return f
+    from scipy.interpolate import RegularGridInterpolator
+    interp = RegularGridInterpolator((f.lats, f.lons), f.values, bounds_error=False,
+                                     fill_value=np.nan)
+    la, lo = np.meshgrid(lats, lons, indexing="ij")
+    vals = interp(np.stack([la.ravel(), lo.ravel()], axis=-1)).reshape(la.shape)
+    return Field(np.asarray(lats), np.asarray(lons), vals, f.units, dict(f.meta))

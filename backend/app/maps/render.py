@@ -178,6 +178,14 @@ def _draw_vectors(ax, lats, lons, u, v, layer, region):
     density = float(layer.get("density", 1.0))
     n = max(8, int(region.barbs * density * 0.8))
     ref = float(layer.get("ref", 10.0))
+    if layer.get("unit"):
+        # direction only: fixed-length arrows (0.22 in), none where there is no data (land)
+        um, vm = np.ma.masked_invalid(u), np.ma.masked_invalid(v)
+        ax.quiver(lons, lats, um, vm, transform=PC, regrid_shape=n,
+                  color=layer.get("color", "#111111"), zorder=5, scale_units="inches",
+                  scale=1 / 0.22, width=0.0026, headwidth=4, headlength=4.5, minlength=0,
+                  path_effects=[pe.withStroke(linewidth=1.6, foreground="white")])
+        return
     q = ax.quiver(lons, lats, np.nan_to_num(u), np.nan_to_num(v), transform=PC, regrid_shape=n,
                   color=layer.get("color", "#1b1b1b"), zorder=5, scale_units="inches",
                   scale=ref / 0.35, width=0.0018, headwidth=4, headlength=4.5, minlength=0.2)

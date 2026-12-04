@@ -204,10 +204,10 @@ async def build_job(model: Model, run: dt.datetime, step: int, steps: list[int],
         elif ly["type"] == "vectors":
             u, v = evaluate_vec(var, d)
             lvl = f" {ctx.level} hPa" if var.upper else ""
-            label = f"{var.name}{lvl} ({var.units})"
+            label = var.name if var.unit else f"{var.name}{lvl} ({var.units})"
             out_layers.append({**ly, "u": u.astype(np.float32), "v": v.astype(np.float32),
                                "label": label, "ref": var.ref, "units": var.units,
-                               "color": ly.get("color") or var.color})
+                               "unit": var.unit, "color": ly.get("color") or var.color})
             labels.append(label + " [setas]")
         else:
             arr = evaluate(var, d).astype(np.float32)

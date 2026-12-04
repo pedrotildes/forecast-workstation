@@ -281,6 +281,20 @@ STYLES.update({
 })
 
 # Default fill palette for the "Omega" variable: ascent (negative) in green tones
+STYLES.update({
+    "swh": Style(fill=Fill([0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5, 6, 7, 8, 9, 10, 12],
+                           ["#f3fafc"] + _interp(
+                               ["#e0f3f8", "#abd9e9", "#74add1", "#4575b4", "#91cf60", "#fee08b",
+                                "#fdae61", "#f46d43", "#d73027", "#a50026", "#7a0177", "#49006a"],
+                               14),
+                           extend="max", over="#000000", transparent_under=True),
+                 contour=Contour(1, "#1b1b1b", 0.8, levels=[2, 3, 4, 5, 7, 9], fmt="%g m")),
+    "wper": Style(fill=Fill(rng(4, 20, 1), _interp(["#fff7bc", "#fec44f", "#f46d43", "#d7191c",
+                                                    "#8e0152", "#4d004b"], 16, "wper"),
+                            extend="max"),
+                  contour=Contour(2, "#1b1b1b", 0.8, levels=[8, 10, 12, 14, 16, 18, 20],
+                                  fmt="%d s")),
+})
 STYLES["w"].fill = Fill(rng(-2.0, 2.0, 0.2),
                         _interp(["#004b23", "#2d6a4f", "#74c69d", "#d8f3dc", "#ffffff", "#ffffff",
                                  "#fde2e4", "#f4978e", "#c9184a", "#590d22"], 20),
