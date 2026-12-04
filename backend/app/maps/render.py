@@ -174,7 +174,7 @@ def _draw_wind(ax, lats, lons, u, v, layer, region):
 
 
 def _grid_shape(ax, n, extent=None):
-    """Quiver regrid shape (ny, nx) for ``n`` arrows; cartopy's private helper when available,
+    """Quiver regrid shape (nx, ny) for ``n`` arrows; cartopy's private helper when available,
     otherwise a square (n, n) so a cartopy upgrade degrades instead of raising."""
     if extent is None:
         extent = ax.get_extent(ax.projection)
@@ -187,17 +187,19 @@ def _grid_shape(ax, n, extent=None):
     return (n, n)
 
 
-# unit arrows: a fixed fraction of the arrow spacing on the page (Portugal at density 2.0:
-# 35 arrows over 12 in -> 0.22 in long, 0.0026 of the axes width thick)
-_ARROW_LEN_FRAC = 0.6417
-_ARROW_WIDTH_FRAC = 0.0910
+# unit arrows, calibrated on Portugal at density 2.0 (35 arrows over 12.0 in): 0.22 in long and
+# 0.0026 of the axes width thick. Length is a fixed fraction of the arrow spacing; width shrinks
+# with the square of the spacing ratio, so wider regions get clearly thinner arrows.
+_ARROW_REF_SPACING = 12.0 / 35                 # in, Portugal at density 2.0
+_ARROW_LEN_FRAC = 0.22 / _ARROW_REF_SPACING
+_ARROW_REF_WIDTH = 0.0026 * 12.0               # in
 
 
 def _unit_arrow_size(ax, shape) -> tuple[float, float]:
     """(width, length) in inches of a unit-direction arrow, from the spacing between arrows."""
     w_in = ax.get_position().width * ax.figure.get_figwidth()
-    spacing = w_in / max(int(shape[1]), 1)
-    return _ARROW_WIDTH_FRAC * spacing, _ARROW_LEN_FRAC * spacing
+    spacing = w_in / max(int(shape[0]), 1)           # cartopy shape is (nx, ny)
+    return _ARROW_REF_WIDTH * (spacing / _ARROW_REF_SPACING) ** 2, _ARROW_LEN_FRAC * spacing
 
 
 def _unit_grid(ax, lats, lons, u, v, n):
@@ -230,7 +232,7 @@ def _draw_vectors(ax, lats, lons, u, v, layer, region):
                   color=layer.get("color", "#111111"), zorder=5, scale_units="inches",
                   scale=1 / length, width=width, units="inches", headwidth=4,
                   headlength=4.5, minlength=0,
-                  path_effects=[pe.withStroke(linewidth=max(0.8, 1.6 * length / 0.22),
+                  path_effects=[pe.withStroke(linewidth=max(0.6, 1.6 * width / _ARROW_REF_WIDTH),
                                               foreground="white")])
         return
     q = ax.quiver(lons, lats, np.nan_to_num(u), np.nan_to_num(v), transform=PC, regrid_shape=n,

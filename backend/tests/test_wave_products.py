@@ -236,9 +236,44 @@ def test_unit_arrows_thinner_on_wider_regions(monkeypatch):
         render.render_job(job)
     (w_pt, l_pt), (w_nea, l_nea) = sizes["portugal"], sizes["nea"]
     assert w_nea < w_pt and l_nea < l_pt
+    assert w_nea / l_nea < w_pt / l_pt                  # mais fina, não só mais pequena
     # Portugal a densidade 2.0 = tamanho anterior ao F3 (0.22 in, 0.0026 da largura dos eixos)
     assert l_pt == pytest.approx(0.22, rel=0.01)
     assert w_pt == pytest.approx(0.0026 * 12.0, rel=0.01)
+
+
+def test_unit_arrow_length_follows_true_x_spacing(monkeypatch):
+    from app.maps import render
+    from app.maps.compose import build_job
+    got = {}
+    orig_size, orig_grid = render._unit_arrow_size, render._unit_grid
+
+    def size(ax, shape):
+        r = orig_size(ax, shape)
+        got["size"] = r
+        got["w_in"] = ax.get_position().width * ax.figure.get_figwidth()
+        return r
+
+    def grid(*a, **k):
+        r = orig_grid(*a, **k)
+        got["nx"] = r[0].shape[1]                          # arrows really drawn across
+        return r
+
+    monkeypatch.setattr(render, "_unit_arrow_size", size)
+    monkeypatch.setattr(render, "_unit_grid", grid)
+    out = {}
+    for reg in ("portugal", "nea", "natl", "med", "madeira", "azores"):
+        job = asyncio.run(build_job(wave_model(), RUN, 0, [0], reg,
+                                    [{"type": "fill", "var": "swh"},
+                                     {"type": "vectors", "var": "wavedir", "density": 2.0}]))
+        render.render_job(job)
+        w, l = got["size"]
+        sx = got["w_in"] / got["nx"]
+        assert l / sx == pytest.approx(0.6417, abs=0.02), reg
+        out[reg] = (w / l, sx)
+    for reg, (ratio, sx) in out.items():
+        if sx < out["portugal"][1] * 0.98:
+            assert ratio < out["portugal"][0], reg
 
 
 @pytest.mark.parametrize("preset", ["ondas", "ondas_periodo"])
