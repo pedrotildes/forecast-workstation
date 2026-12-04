@@ -145,6 +145,7 @@ SUBTITULO_SINOPTICO = {
     "cape": "Instabilidade (CAPE), cisalhamento do vento e vento a 500 hPa (ECMWF IFS)",
     "t850": "Temperatura, altura do geopotencial e vento a 850 hPa (ECMWF IFS)",
     "clouds": "Nebulosidade e pressão ao nível do mar (ECMWF IFS)",
+    "ondas": "Altura, direção e período das ondas (ECMWF IFS)",
 }
 
 

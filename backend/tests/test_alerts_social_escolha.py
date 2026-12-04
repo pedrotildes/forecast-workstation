@@ -350,7 +350,7 @@ def test_tabelas_por_fenomeno():
         "fraco.")
     assert frases.HASHTAGS["nevoeiro"] == ["#nevoeiro"]
     assert frases.SUBTITULO_SINOPTICO["clouds"] == "Nebulosidade e pressão ao nível do mar (ECMWF IFS)"
-    assert set(frases.SUBTITULO_SINOPTICO) == {"sfc_precip", "cape", "t850", "clouds"}
+    assert set(frases.SUBTITULO_SINOPTICO) == {"sfc_precip", "cape", "t850", "clouds", "ondas"}
 
 
 def test_criterio_vermelho():
