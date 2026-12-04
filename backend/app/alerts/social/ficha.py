@@ -403,7 +403,8 @@ def ficha(evs: list[dict], forma: str, oficiais, figs: dict[str, Path], texto: s
             "alt": _alt(f"Gráfico da probabilidade {qual}{em}, previsão a previsão, "
                         f"{ultimo} na mais recente.".replace("  ", " "))})
     if sinoptico:
-        preset = figures.synoptic_preset(principal_ev or {"phen": resumo["principal"]})
+        preset = figures.used_synoptic_preset(principal_ev or {"phen": resumo["principal"]},
+                                              Path(figs["sinoptico"]))
         mete("sinoptico.png", "sinoptico", {
             "titulo": "Porquê: a situação sinóptica",
             "subtitulo": frases.SUBTITULO_SINOPTICO[preset],

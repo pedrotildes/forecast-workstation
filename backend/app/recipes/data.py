@@ -42,6 +42,8 @@ LONG = {
     "gust": "Rajada a 10 m", "refc": "Refletividade composta",
     "frzl": "Altitude da isotérmica de 0 °C", "tmax": "Temperatura máxima a 2 m",
     "tmin": "Temperatura mínima a 2 m",
+    "swh": "Altura significativa das ondas", "wdir": "Direção de onde vêm as ondas",
+    "wper": "Período da onda dominante",
 }
 # unidades canónicas (models/base.py): usadas quando o texto GRIB falta ou não é compatível
 CANON = {
@@ -50,6 +52,7 @@ CANON = {
     "u10": "m s**-1", "v10": "m s**-1", "tp": "mm", "cape": "J kg**-1", "mlcape": "J kg**-1",
     "mucape": "J kg**-1", "cin": "J kg**-1", "pwat": "mm", "tcc": "%", "lcc": "%", "mcc": "%",
     "hcc": "%", "gust": "m s**-1", "refc": "dBZ", "frzl": "m", "tmax": "K", "tmin": "K",
+    "swh": "m", "wdir": "degree", "wper": "s",
 }
 STANDARD = {
     "t": "air_temperature", "gh": "geopotential_height", "u": "eastward_wind",

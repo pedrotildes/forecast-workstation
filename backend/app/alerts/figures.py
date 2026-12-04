@@ -20,6 +20,7 @@ import datetime as dt
 import io
 import json
 import warnings
+from pathlib import Path
 from functools import lru_cache
 
 import numpy as np
@@ -682,16 +683,32 @@ async def models_panel(ev: dict, region_id: str) -> bytes | None:
 
 def synoptic_preset(ev: dict) -> str:
     """The map preset of the synoptic figure of an event (the publisher's caption follows it)."""
-    return {"vento": "sfc_precip", "chuva": "sfc_precip", "mar": "sfc_precip", "chuva1h": "sfc_precip",
+    return {"vento": "sfc_precip", "chuva": "sfc_precip", "mar": "ondas", "chuva1h": "sfc_precip",
             "trovoada": "cape", "neve": "t850", "nevoeiro": "clouds"}.get(ev["phen"], "t850")
 
 
 async def synoptic(ev: dict, z: dict) -> bytes | None:
+    r = await synoptic_with_preset(ev, z)
+    return r[0] if r else None
+
+
+def _nearest_step(t_peak: dt.datetime, run: dt.datetime, steps: list[int]) -> int | None:
+    step = int(round((t_peak - run) / H / 3) * 3)
+    if step not in steps:
+        cands = [s for s in steps if s > 0]
+        if not cands:
+            return None
+        step = min(cands, key=lambda s: abs(s - step))
+    return step
+
+
+async def synoptic_with_preset(ev: dict, z: dict, log=None) -> tuple[bytes, str] | None:
+    """The synoptic figure and the preset that drew it. For «mar» the wave map is tried on the best run
+    and then on the newest 00/12 UTC runs; if no run has waves the usual pressure/rain map is drawn."""
     from ..maps.compose import build_job, preset_layers
     phen = ev["phen"]
     m = MODELS["ecmwf"]
     run = await m.best_run()
-    steps = await m.list_steps(run)
     day = dt.date.fromisoformat(_peak_day(ev))
     if phen in ("vento", "chuva", "mar", "chuva1h", "trovoada"):
         # time of the highest median in the most likely area
@@ -730,18 +747,53 @@ async def synoptic(ev: dict, z: dict) -> bytes | None:
         t_peak = dt.datetime(day.year, day.month, day.day, 12)
         region = "iberia"
     preset = synoptic_preset(ev)
-    step = int(round((t_peak - run) / H / 3) * 3)
-    if step not in steps:
-        cands = [s for s in steps if s > 0]
-        if not cands:
+
+    async def draw(r, pst, max_off=None):
+        steps = await m.list_steps(r)
+        step = _nearest_step(t_peak, r, steps)
+        if step is None:
             return None
-        step = min(cands, key=lambda s: abs(s - step))
+        if max_off is not None and abs(r + step * H - t_peak) > max_off:
+            return None                      # a wrong-time map is worse than the fallback one
+        try:
+            job = await build_job(m, r, step, steps, region, preset_layers(pst, m))
+        except FieldUnavailable:
+            return None
+        return render_job(job)[0]
+
+    if phen == "mar":
+        cand = [run]
+        try:
+            cand += [r for r in (await m.list_runs())[:4] if r.hour in (0, 12) and r < run]
+        except Exception as e:  # noqa: BLE001 — the wave map is optional; the fallback map still goes out
+            if log:
+                log(f"  sinótico: runs para as ondas: {e}")
+        for r in cand:
+            try:
+                png = await draw(r, preset, 3 * H)
+            except Exception as e:  # noqa: BLE001
+                if log:
+                    log(f"  sinótico: ondas na run {r:%Y%m%d%H}: {e}")
+                continue
+            if png:
+                return png, preset
+        png = await draw(run, "sfc_precip")
+        return (png, "sfc_precip") if png else None
+    png = await draw(run, preset)
+    return (png, preset) if png else None
+
+
+def used_synoptic_preset(ev: dict, png_path: Path) -> str:
+    """The preset that drew the saved synoptic figure (sibling sinoptico_preset.txt), else what was drawn before it existed."""
+    from .social import frases
     try:
-        job = await build_job(m, run, step, steps, region, preset_layers(preset, m))
-    except FieldUnavailable:
-        return None
-    png, _ = render_job(job)
-    return png
+        name = (Path(png_path).parent / "sinoptico_preset.txt").read_text().strip()
+    except OSError:
+        name = ""
+    if name in frases.SUBTITULO_SINOPTICO:
+        return name
+    # figures cached before the wave map existed: «mar» was drawn with the pressure/rain map
+    return "sfc_precip" if ev["phen"] == "mar" else synoptic_preset(ev)
 
 
 async def render_all(ev: dict, log=print) -> list[tuple[str, bytes, str]]:
@@ -779,14 +831,25 @@ async def render_all(ev: dict, log=print) -> list[tuple[str, bytes, str]]:
     async def _models():
         return await models_panel(ev, groups[0])
 
+    syn_preset: list[str] = []
+
     async def _syn():
-        return await synoptic(ev, z)
+        r = await synoptic_with_preset(ev, z, log)
+        if not r:
+            return None
+        syn_preset.append(r[1])
+        return r[0]
 
     await add("modelos", _models, "Modelos determinísticos no dia de maior risco")
     await add("sinoptico", _syn, "Situação sinóptica (ECMWF IFS)")
+    if syn_preset and syn_preset[0] == "ondas":
+        out = [(n, p, "Ondas: altura, direção e período (ECMWF IFS)" if n == "sinoptico" else c)
+               for n, p, c in out]
     d = FIG_DIR / ev["id"] / dt.datetime.fromisoformat(ev["last_run"]).strftime("%Y%m%d%H")
     d.mkdir(parents=True, exist_ok=True)
     for name, png, cap in out:
         (d / f"{name}.png").write_bytes(png)
+    if syn_preset and any(n == "sinoptico" for n, _, _ in out):
+        (d / "sinoptico_preset.txt").write_text(syn_preset[0])
     (d / "captions.json").write_text(json.dumps({n: c for n, _, c in out}, ensure_ascii=False))
     return out

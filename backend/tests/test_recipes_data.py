@@ -330,3 +330,12 @@ def test_data_call_inside_running_loop_is_receitaerro(fake_env):
 
     with pytest.raises(data.ReceitaErro, match="asyncio"):
         asyncio.run(inside())
+
+
+def test_recipe_campos_swh_units(fake_env):
+    ds = data.campos(ctx(p={"_dados": "regiao"}), ["swh", "wdir", "wper", "msl"])
+    assert ds["swh"].attrs["units"] == "m" and ds["swh"].dims == ("latitude", "longitude")
+    assert ds["wdir"].attrs["units"] == "degree" and ds["wper"].attrs["units"] == "s"
+    assert ds["swh"].attrs["long_name"] == "Altura significativa das ondas"
+    assert ds["wdir"].attrs["long_name"] == "Direção de onde vêm as ondas"
+    assert ds["wper"].attrs["long_name"] == "Período da onda dominante"

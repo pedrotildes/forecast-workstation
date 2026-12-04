@@ -2,6 +2,7 @@
 import * as live from "./live.js";
 import { KINDS as XS_KINDS, LineBox, lineThrough } from "./xsect.js";
 import { PLACES } from "./places.js";
+import { optionLabel } from "./labels.js";
 import { showRecipes } from "./recipes.js";
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -364,7 +365,7 @@ function varOptions(withNone) {
   S.catalog.variables.forEach((v) => (groups[v.group] ??= []).push(v));
   let html = withNone ? `<option value="">— nenhum —</option>` : "";
   for (const [g, vs] of Object.entries(groups))
-    html += `<optgroup label="${g}">` + vs.map((v) => `<option value="${v.id}">${v.name} (${v.units})</option>`).join("") + "</optgroup>";
+    html += `<optgroup label="${g}">` + vs.map((v) => `<option value="${v.id}">${optionLabel(v)}</option>`).join("") + "</optgroup>";
   return html;
 }
 const ACCUM_OPTS = [1, 3, 6, 12, 24, 0].map((h) => `<option value="${h}">${h ? h + " h" : "total"}</option>`).join("");
@@ -378,7 +379,7 @@ function fillBuilder() {
     }
     if (kind === "vectors") {
       $(".vvar", el).innerHTML = `<option value="">— nenhuma —</option>` +
-        (S.catalog.vectors || []).map((v) => `<option value="${v.id}">${v.name} (${v.units})</option>`).join("");
+        (S.catalog.vectors || []).map((v) => `<option value="${v.id}">${optionLabel(v)}</option>`).join("");
       $(".vvar", el).onchange = () => syncVectors(el);
       syncVectors(el);
       return;
@@ -621,7 +622,7 @@ async function initDiffControls() {
   const [g, e] = await Promise.all([api("/api/catalog?model=gfs"), api("/api/catalog?model=ecmwf")]);
   const ok = new Set(e.variables.map((v) => v.id));
   const cat = { variables: g.variables.filter((v) => ok.has(v.id)) };
-  $("#diff-var").innerHTML = cat.variables.map((v) => `<option value="${v.id}">${v.name} (${v.units})</option>`).join("");
+  $("#diff-var").innerHTML = cat.variables.map((v) => `<option value="${v.id}">${optionLabel(v)}</option>`).join("");
   $("#diff-var").value = S.cmp.v;
   $("#diff-accum").innerHTML = ACCUM_OPTS; $("#diff-accum").value = 6;
   const sync = () => levelsFor($("#diff-var"), $("#diff-level"), $("#diff-accum"), cat);

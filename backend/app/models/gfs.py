@@ -15,7 +15,8 @@ import httpx
 
 from ..config import HTTP_TIMEOUT, USER_AGENT
 from ..grib import Field, split_messages
-from .base import Domain, Key, Model, TTLCache, cycle_floor, utcnow
+from . import waves_src
+from .base import Domain, FieldUnavailable, Key, Model, TTLCache, cycle_floor, utcnow
 
 FILTER = "https://nomads.ncep.noaa.gov/cgi-bin/filter_gfs_0p25.pl"
 # NOAA Open Data on AWS: every GFS run since 2021 (NOMADS keeps only ~10 days)
@@ -87,7 +88,7 @@ class GFS(Model):
     resolution = "0.25°"
     description = "NCEP Global Forecast System — 0.25°, 4 runs/dia, até +384 h"
     levels = PL
-    native = set(_UPPER) | set(_SINGLE)
+    native = set(_UPPER) | set(_SINGLE) | set(waves_src.WAVE)
     source = "NOAA/NCEP GFS (NOMADS; NOAA Open Data na AWS)"
 
     def __init__(self):
@@ -139,6 +140,21 @@ class GFS(Model):
         return s
 
     async def _download(self, run, step, keys, domain: Domain) -> dict[Key, bytes]:
+        wave = [k for k in keys if waves_src.is_wave(k)]
+        if not wave:
+            return await self._download_atmos(run, step, keys, domain)
+        atmos = [k for k in keys if not waves_src.is_wave(k)]
+        out: dict[Key, bytes] = {}
+        if atmos:
+            out = await self._download_atmos(run, step, atmos, domain)
+        try:
+            out.update(await waves_src.gfs_download(run, step, wave, domain))
+        except FieldUnavailable:
+            if not atmos:
+                raise FieldUnavailable("Sem ondas do GFS-Wave neste run/passo") from None
+        return out
+
+    async def _download_atmos(self, run, step, keys, domain: Domain) -> dict[Key, bytes]:
         upper = [k for k in keys if k[0] in _UPPER]
         single = [k for k in keys if k[0] in _SINGLE]
         # Group requests so that the var x level cross product stays small.
@@ -251,6 +267,8 @@ class GFS(Model):
         return 0 if _instantaneous(sr) else 1
 
     def _postprocess(self, key: Key, f: Field) -> Field:
-        if key[0] == "tp":
+        if key[0] in waves_src.WAVE:
+            f.units = waves_src.UNITS[key[0]]
+        elif key[0] == "tp":
             f.units = "mm"
         return f

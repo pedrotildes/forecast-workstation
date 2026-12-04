@@ -116,3 +116,43 @@ def split_messages(data: bytes) -> Iterator[tuple[dict, bytes]]:
             eccodes.codes_release(h)
         yield hdr, msg
         pos = start + length
+
+
+def regrid_like(f: Field, lats: np.ndarray, lons: np.ndarray) -> Field:
+    """``f`` on the given coordinates: identity when they already match, otherwise bilinear
+    (NaN outside the source grid and wherever a source corner is NaN)."""
+    if (f.lats.shape == lats.shape and f.lons.shape == lons.shape
+            and np.allclose(f.lats, lats) and np.allclose(f.lons, lons)):
+        return f
+    from scipy.interpolate import RegularGridInterpolator
+    interp = RegularGridInterpolator((f.lats, f.lons), f.values, bounds_error=False,
+                                     fill_value=np.nan)
+    la, lo = np.meshgrid(lats, lons, indexing="ij")
+    vals = interp(np.stack([la.ravel(), lo.ravel()], axis=-1)).reshape(la.shape)
+    # where the target coincides with a source node copy it: bilinear would mix in the
+    # zero-weight NaN neighbour and lose every sea cell next to land
+    lats, lons = np.asarray(lats, float), np.asarray(lons, float)
+    lat_ix = np.abs(lats[:, None] - f.lats[None, :]).argmin(axis=1)
+    lon_ix = np.abs(lons[:, None] - f.lons[None, :]).argmin(axis=1)
+    lat_ok = np.abs(f.lats[lat_ix] - lats) <= 1e-6
+    lon_ok = np.abs(f.lons[lon_ix] - lons) <= 1e-6
+    node = lat_ok[:, None] & lon_ok[None, :]
+    if node.any():
+        vals = np.where(node, f.values[np.ix_(lat_ix, lon_ix)], vals)
+    vals = vals.astype(f.values.dtype, copy=False)
+    return Field(np.asarray(lats), np.asarray(lons), vals, f.units, dict(f.meta))
+
+
+def regrid_angle_like(f: Field, lats: np.ndarray, lons: np.ndarray) -> Field:
+    """Like :func:`regrid_like` for a direction in degrees: interpolates sin/cos, never the angle
+    (350° and 10° give ~0°, not 180°). Result in [0, 360)."""
+    out = regrid_like(f, lats, lons)
+    if out is f:
+        return f
+    th = np.radians(f.values)
+    s = regrid_like(Field(f.lats, f.lons, np.sin(th)), lats, lons).values
+    c = regrid_like(Field(f.lats, f.lons, np.cos(th)), lats, lons).values
+    vals = np.degrees(np.arctan2(s, c)) % 360.0
+    vals[vals >= 360.0] = 0.0                 # -1e-15 % 360 rounds up to 360.0
+    vals[np.isnan(s) | np.isnan(c)] = np.nan
+    return Field(out.lats, out.lons, vals, f.units, dict(f.meta))
