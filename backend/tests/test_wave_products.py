@@ -217,7 +217,7 @@ def test_unit_arrows_have_unit_length(monkeypatch):
 def test_wave_presets_double_arrow_density():
     from app.maps.compose import PRESETS
     for p in ("ondas", "ondas_periodo"):
-        assert PRESETS[p]["layers"][2]["density"] == 1.4
+        assert PRESETS[p]["layers"][2]["density"] == 2.0
 
 
 def test_unit_arrows_thinner_on_wider_regions(monkeypatch):
@@ -232,11 +232,13 @@ def test_unit_arrows_thinner_on_wider_regions(monkeypatch):
         monkeypatch.setattr(render, "_unit_arrow_size", spy)
         job = asyncio.run(build_job(wave_model(), RUN, 0, [0], reg,
                                     [{"type": "fill", "var": "swh"},
-                                     {"type": "vectors", "var": "wavedir", "density": 1.4}]))
+                                     {"type": "vectors", "var": "wavedir", "density": 2.0}]))
         render.render_job(job)
     (w_pt, l_pt), (w_nea, l_nea) = sizes["portugal"], sizes["nea"]
     assert w_nea < w_pt and l_nea < l_pt
-    assert 0.18 < l_pt < 0.26 and 0.0014 < w_pt / 11.98 < 0.0024      # Portugal ≈ look de hoje
+    # Portugal a densidade 2.0 = tamanho anterior ao F3 (0.22 in, 0.0026 da largura dos eixos)
+    assert l_pt == pytest.approx(0.22, rel=0.01)
+    assert w_pt == pytest.approx(0.0026 * 12.0, rel=0.01)
 
 
 @pytest.mark.parametrize("preset", ["ondas", "ondas_periodo"])

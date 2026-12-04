@@ -187,10 +187,10 @@ def _grid_shape(ax, n, extent=None):
     return (n, n)
 
 
-# unit arrows: a fixed fraction of the arrow spacing on the page (Portugal at density 1.4:
-# 24 arrows over ~12 in -> 0.22 in long, 0.0018 of the axes width thick)
-_ARROW_LEN_FRAC = 0.44
-_ARROW_WIDTH_FRAC = 0.0432
+# unit arrows: a fixed fraction of the arrow spacing on the page (Portugal at density 2.0:
+# 35 arrows over 12 in -> 0.22 in long, 0.0026 of the axes width thick)
+_ARROW_LEN_FRAC = 0.6417
+_ARROW_WIDTH_FRAC = 0.0910
 
 
 def _unit_arrow_size(ax, shape) -> tuple[float, float]:
