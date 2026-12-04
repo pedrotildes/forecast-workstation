@@ -36,11 +36,30 @@ originais (GRIB2):
     tropopausa, jato, nuvens, movimento vertical e correntes de ar
     (trajetórias) — animada no tempo, com exportação de imagens, vídeo
     e página interativa (PT ou EN).
+  • Ondulação: altura, período e direção das ondas (GFS e ECMWF IFS).
   • Receitas: scripts MetPy (exemplos da galeria ou teus) que correm
     dentro da aplicação com os dados dos modelos ou de um caso arquivado.
 
 IMPORTANTE: a aplicação PRECISA de ligação à Internet para funcionar
 (vai buscar os dados dos modelos, satélite e radar em tempo real).
+
+VERSÃO 1.10.0 (04/12/2026)
+  • Ondulação: novo grupo «Mar» nos Mapas, com dois mapas para o GFS
+    (GFS-Wave) e o ECMWF IFS — «Ondas: altura, direção e período» (cores
+    da altura significativa, linhas do período da onda dominante e setas
+    para onde vão as ondas) e «Ondas: período e direção» (cores do
+    período, linhas da altura). Funcionam com animação, todas as regiões,
+    guardar figura e Comparar. O AIFS e o ICON-EU não têm ondas.
+  • As ondas também podem entrar na composição personalizada (altura e
+    período como sombreado ou isolinhas, direção como setas), juntas com
+    pressão, vento ou outros campos.
+  • Os eventos arquivados a partir desta versão guardam as ondas, e as
+    Receitas aceitam «swh» (altura, m), «wdir» (direção de onde vêm, °)
+    e «wper» (período, s) em receita.campos().
+  • Os modelos globais calculam as ondas em quadrados de ~25 km: perto
+    da costa fica uma faixa sem dados e não há pormenor de praia.
+  Se já tinhas uma versão anterior, substitui-a por esta (os dados e os
+  eventos arquivados mantêm-se).
 
 VERSÃO 1.9.0 (30/11/2026)
   • Novo separador «Receitas»: corre scripts MetPy (os exemplos da

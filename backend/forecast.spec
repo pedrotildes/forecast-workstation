@@ -88,7 +88,7 @@ if sys.platform == "darwin":
         icon=None,
         bundle_identifier="com.pedrotildes.forecast",
         info_plist={
-            "CFBundleShortVersionString": "1.9.0",
+            "CFBundleShortVersionString": "1.10.0",
             "NSHighResolutionCapable": True,
             "LSApplicationCategoryType": "public.app-category.weather",
         },
