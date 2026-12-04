@@ -173,6 +173,22 @@ def _draw_wind(ax, lats, lons, u, v, layer, region):
              color=color, zorder=5, sizes={"emptybarb": 0.0, "spacing": 0.16, "height": 0.42})
 
 
+def _unit_grid(ax, lats, lons, u, v, n):
+    """Regrid unit vectors onto the quiver grid (as cartopy's ``regrid_shape`` does) and
+    renormalise them to length 1; cells without data (NaN, land) come back masked."""
+    from cartopy.vector_transform import vector_scalar_to_grid
+    ok = np.isfinite(u) & np.isfinite(v)
+    extent = ax.get_extent(ax.projection)
+    shape = ax._regrid_shape_aspect(n, extent)
+    x, y, ug, vg, okg = vector_scalar_to_grid(
+        PC, ax.projection, shape, lons, lats, np.where(ok, u, 0.0), np.where(ok, v, 0.0),
+        ok.astype(float), target_extent=extent)
+    mag = np.hypot(ug, vg)
+    bad = ~(np.isfinite(mag) & (mag > 1e-6) & (np.nan_to_num(okg) >= 0.5))
+    mag = np.where(bad, 1.0, mag)
+    return x, y, np.ma.masked_array(ug / mag, bad), np.ma.masked_array(vg / mag, bad)
+
+
 def _draw_vectors(ax, lats, lons, u, v, layer, region):
     """Arrows of a vector diagnostic (Q-vectors, ageostrophic wind, IVT…) with a reference arrow."""
     density = float(layer.get("density", 1.0))
@@ -180,8 +196,8 @@ def _draw_vectors(ax, lats, lons, u, v, layer, region):
     ref = float(layer.get("ref", 10.0))
     if layer.get("unit"):
         # direction only: fixed-length arrows (0.22 in), none where there is no data (land)
-        um, vm = np.ma.masked_invalid(u), np.ma.masked_invalid(v)
-        ax.quiver(lons, lats, um, vm, transform=PC, regrid_shape=n,
+        x, y, ug, vg = _unit_grid(ax, lats, lons, u, v, n)
+        ax.quiver(x, y, ug, vg, transform=ax.projection,
                   color=layer.get("color", "#111111"), zorder=5, scale_units="inches",
                   scale=1 / 0.22, width=0.0026, headwidth=4, headlength=4.5, minlength=0,
                   path_effects=[pe.withStroke(linewidth=1.6, foreground="white")])

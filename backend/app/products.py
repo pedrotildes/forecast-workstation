@@ -15,7 +15,7 @@ import numpy as np
 from scipy.ndimage import gaussian_filter
 
 from . import dynamics as dyn
-from .grib import Field, regrid_like
+from .grib import Field, regrid_angle_like, regrid_like
 from .models import Domain, FieldUnavailable, Key, Model
 
 G = 9.80665
@@ -586,19 +586,27 @@ def wind_needs(ctx: Ctx, level: int) -> list[Need]:
     return _k(ctx, "u", "v", level=level)
 
 
+WAVE_NAMES = ("swh", "wdir", "wper")
+
+
 async def gather(model: Model, run, step: int, steps: list[int], needs: list[Need],
                  domain: Domain, ctx: Ctx) -> Data:
     by_step: dict[int, list[Key]] = {}
     for key, st in needs:
         by_step.setdefault(st, []).append(key)
-    out: dict[Need, Field] = {}
-    ref: Field | None = None
+    got_all: dict[Need, Field] = {}
     for st, keys in by_step.items():
         got = await model.fetch(run, st, keys, domain)
         for k, f in got.items():
-            if ref is None:
-                ref = f                      # waves and atmosphere can come on different grids
-            out[(k, st)] = regrid_like(f, ref.lats, ref.lons)
+            got_all[(k, st)] = f
+    # reference grid: first non-wave field (waves can come on a different grid and are NaN on
+    # land/coast); only if everything is a wave field, the first one
+    ref = next((f for (k, _), f in got_all.items() if k[0] not in WAVE_NAMES),
+               next(iter(got_all.values()), None))
+    out: dict[Need, Field] = {}
+    for (k, st), f in got_all.items():
+        fn = regrid_angle_like if k[0] == "wdir" else regrid_like
+        out[(k, st)] = fn(f, ref.lats, ref.lons)
     return Data(ctx, out)
 
 

@@ -123,3 +123,65 @@ def test_regrid_like_bilinear_and_nan():
     g = regrid_like(f, LATS[:5] + 0.125, np.array([-16.125, 0.125, 9.0]))
     np.testing.assert_allclose(g.values[0, 1], (30.125) + 0.25, atol=1e-9)
     assert np.isnan(g.values[:, 0]).all() and np.isnan(g.values[:, 2]).all()
+
+
+def test_regrid_angle_like_wraps_north():
+    from app.grib import regrid_angle_like
+    vals = np.where(np.arange(len(LONS)) % 2 == 0, 350.0, 10.0) * np.ones((len(LATS), 1))
+    f = Field(LATS, LONS, vals)
+    g = regrid_angle_like(f, LATS[:5], LONS[:-1] + 0.125)
+    d = np.abs(((g.values + 180) % 360) - 180)               # distance to north
+    assert (d < 11).all() and ((g.values >= 0) & (g.values < 360)).all()
+
+
+def test_gather_wdir_not_averaged_as_angle():
+    from app.maps.compose import build_job
+    m = wave_model(wave_lons=LONS + 0.125)
+    base = m.fetch
+
+    async def fetch(run, step, keys, domain):
+        out = await base(run, step, keys, domain)
+        for k, f in out.items():
+            if k[0] == "wdir":
+                f.values[:] = np.where(np.arange(len(f.lons)) % 2 == 0, 350.0, 10.0)
+        return out
+
+    m.fetch = fetch
+    job = asyncio.run(build_job(m, RUN, 0, [0], REGION, [{"type": "vectors", "var": "wavedir"}]))
+    ly = job["layers"][0]
+    ok = np.isfinite(ly["u"])
+    assert ok.any() and (ly["v"][ok] < -0.9).all()           # waves travelling ~south, not east/west
+
+
+def test_gather_reference_grid_is_not_the_wave_grid():
+    job = _job([{"type": "fill", "var": "swh"}, {"type": "contour", "var": "msl"}],
+               wave_lons=LONS + 0.125)
+    np.testing.assert_allclose(job["lons"], LONS)
+    assert np.isfinite(job["layers"][1]["data"]).all()
+
+
+def test_unit_arrows_have_unit_length(monkeypatch):
+    from app.maps import render
+    from app.maps.render import render_job
+    job = _job([{"type": "fill", "var": "swh"}, {"type": "vectors", "var": "wavedir"}])
+    ly = job["layers"][1]
+    # diverging directions: interpolation alone would shrink the vectors
+    ang = np.radians(np.linspace(0, 360, ly["u"].shape[1])[None, :] * np.ones((ly["u"].shape[0], 1)))
+    ly["u"], ly["v"] = (-np.sin(ang)).astype(np.float32), (-np.cos(ang)).astype(np.float32)
+    ly["u"][10:30, 20:40] = np.nan
+    ly["v"][10:30, 20:40] = np.nan
+    seen = []
+    orig = render._unit_grid
+
+    def spy(*a, **k):
+        r = orig(*a, **k)
+        seen.append(r)
+        return r
+
+    monkeypatch.setattr(render, "_unit_grid", spy)
+    png, _ = render_job(job)
+    assert png[:4] == b"\x89PNG" and seen
+    _, _, ug, vg = seen[0]
+    ok = ~np.ma.getmaskarray(ug)
+    assert ok.any() and (~ok).any()
+    np.testing.assert_allclose(np.hypot(ug[ok], vg[ok]), 1.0, atol=1e-6)

@@ -130,3 +130,18 @@ def regrid_like(f: Field, lats: np.ndarray, lons: np.ndarray) -> Field:
     la, lo = np.meshgrid(lats, lons, indexing="ij")
     vals = interp(np.stack([la.ravel(), lo.ravel()], axis=-1)).reshape(la.shape)
     return Field(np.asarray(lats), np.asarray(lons), vals, f.units, dict(f.meta))
+
+
+def regrid_angle_like(f: Field, lats: np.ndarray, lons: np.ndarray) -> Field:
+    """Like :func:`regrid_like` for a direction in degrees: interpolates sin/cos, never the angle
+    (350° and 10° give ~0°, not 180°). Result in [0, 360)."""
+    out = regrid_like(f, lats, lons)
+    if out is f:
+        return f
+    th = np.radians(f.values)
+    s = regrid_like(Field(f.lats, f.lons, np.sin(th)), lats, lons).values
+    c = regrid_like(Field(f.lats, f.lons, np.cos(th)), lats, lons).values
+    vals = np.degrees(np.arctan2(s, c)) % 360.0
+    vals[vals >= 360.0] = 0.0                 # -1e-15 % 360 rounds up to 360.0
+    vals[np.isnan(s) | np.isnan(c)] = np.nan
+    return Field(out.lats, out.lons, vals, f.units, dict(f.meta))
