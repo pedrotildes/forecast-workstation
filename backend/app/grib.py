@@ -129,6 +129,17 @@ def regrid_like(f: Field, lats: np.ndarray, lons: np.ndarray) -> Field:
                                      fill_value=np.nan)
     la, lo = np.meshgrid(lats, lons, indexing="ij")
     vals = interp(np.stack([la.ravel(), lo.ravel()], axis=-1)).reshape(la.shape)
+    # where the target coincides with a source node copy it: bilinear would mix in the
+    # zero-weight NaN neighbour and lose every sea cell next to land
+    lats, lons = np.asarray(lats, float), np.asarray(lons, float)
+    lat_ix = np.abs(lats[:, None] - f.lats[None, :]).argmin(axis=1)
+    lon_ix = np.abs(lons[:, None] - f.lons[None, :]).argmin(axis=1)
+    lat_ok = np.abs(f.lats[lat_ix] - lats) <= 1e-6
+    lon_ok = np.abs(f.lons[lon_ix] - lons) <= 1e-6
+    node = lat_ok[:, None] & lon_ok[None, :]
+    if node.any():
+        vals = np.where(node, f.values[np.ix_(lat_ix, lon_ix)], vals)
+    vals = vals.astype(f.values.dtype, copy=False)
     return Field(np.asarray(lats), np.asarray(lons), vals, f.units, dict(f.meta))
 
 

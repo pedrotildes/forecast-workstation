@@ -748,11 +748,13 @@ async def synoptic_with_preset(ev: dict, z: dict, log=None) -> tuple[bytes, str]
         region = "iberia"
     preset = synoptic_preset(ev)
 
-    async def draw(r, pst):
+    async def draw(r, pst, max_off=None):
         steps = await m.list_steps(r)
         step = _nearest_step(t_peak, r, steps)
         if step is None:
             return None
+        if max_off is not None and abs(r + step * H - t_peak) > max_off:
+            return None                      # a wrong-time map is worse than the fallback one
         try:
             job = await build_job(m, r, step, steps, region, preset_layers(pst, m))
         except FieldUnavailable:
@@ -762,13 +764,13 @@ async def synoptic_with_preset(ev: dict, z: dict, log=None) -> tuple[bytes, str]
     if phen == "mar":
         cand = [run]
         try:
-            cand += [r for r in (await m.list_runs())[:4] if r.hour in (0, 12) and r != run]
+            cand += [r for r in (await m.list_runs())[:4] if r.hour in (0, 12) and r < run]
         except Exception as e:  # noqa: BLE001 — the wave map is optional; the fallback map still goes out
             if log:
                 log(f"  sinótico: runs para as ondas: {e}")
         for r in cand:
             try:
-                png = await draw(r, preset)
+                png = await draw(r, preset, 3 * H)
             except Exception as e:  # noqa: BLE001
                 if log:
                     log(f"  sinótico: ondas na run {r:%Y%m%d%H}: {e}")

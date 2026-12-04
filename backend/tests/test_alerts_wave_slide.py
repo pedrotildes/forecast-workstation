@@ -24,7 +24,7 @@ def _ev():
     return ev
 
 
-def _fake(monkeypatch, com_ondas):
+def _fake(monkeypatch, com_ondas, runs=None, steps=None):
     """com_ondas: runs onde o preset «ondas» renderiza. Devolve a lista de (run, preset)."""
     m = MODELS["ecmwf"]
     chamadas = []
@@ -33,10 +33,10 @@ def _fake(monkeypatch, com_ondas):
         return R06
 
     async def list_runs():
-        return [R06, R18, R00]
+        return runs or [R06, R18, R00]
 
     async def list_steps(run):
-        return list(range(0, 121, 3))
+        return steps or list(range(0, 121, 3))
 
     async def build_job(model, run, step, steps, region, layers):
         chamadas.append((run, layers))
@@ -64,6 +64,21 @@ def test_synoptic_mar_uses_newest_run_with_waves(monkeypatch):
     assert preset == "ondas" and png == b"PNG-ondas"
     assert [c[0] for c in chamadas] == [R06, R00]          # 18Z não é run 00/12
     assert chamadas[-1] == (R00, "ondas")
+
+
+def test_synoptic_mar_never_tries_newer_partial_run(monkeypatch):
+    r12 = dt.datetime(2026, 12, 3, 12)
+    chamadas = _fake(monkeypatch, {r12, R00}, runs=[r12, R06, R00])
+    png, preset = asyncio.run(figures.synoptic_with_preset(_ev(), {}))
+    assert preset == "ondas" and png == b"PNG-ondas"
+    assert [c[0] for c in chamadas] == [R06, R00]          # 12Z (mais recente que a melhor) nunca
+
+
+def test_synoptic_mar_skips_wave_step_far_from_peak(monkeypatch):
+    chamadas = _fake(monkeypatch, {R06, R00}, steps=[72, 75, 78])   # passo mais próximo: > 3 h do pico
+    png, preset = asyncio.run(figures.synoptic_with_preset(_ev(), {}))
+    assert (png, preset) == (b"PNG-sfc_precip", "sfc_precip")
+    assert all(c[1] != "ondas" for c in chamadas)
 
 
 def test_synoptic_other_phenomenon_unchanged(monkeypatch):

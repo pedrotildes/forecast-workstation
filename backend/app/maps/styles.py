@@ -280,7 +280,6 @@ STYLES.update({
     "tapp": Style(fill=temp_fill(-30, 46, 2), contour=Contour(4, "#7a0000", 0.7)),
 })
 
-# Default fill palette for the "Omega" variable: ascent (negative) in green tones
 STYLES.update({
     "swh": Style(fill=Fill([0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5, 6, 7, 8, 9, 10, 12],
                            ["#f3fafc"] + _interp(
@@ -295,6 +294,7 @@ STYLES.update({
                   contour=Contour(2, "#1b1b1b", 0.8, levels=[8, 10, 12, 14, 16, 18, 20],
                                   fmt="%d s")),
 })
+# Default fill palette for the "Omega" variable: ascent (negative) in green tones
 STYLES["w"].fill = Fill(rng(-2.0, 2.0, 0.2),
                         _interp(["#004b23", "#2d6a4f", "#74c69d", "#d8f3dc", "#ffffff", "#ffffff",
                                  "#fde2e4", "#f4978e", "#c9184a", "#590d22"], 20),

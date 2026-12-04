@@ -126,11 +126,11 @@ PRESETS: dict[str, dict] = {
     "ondas": {"name": "Ondas: altura, direção e período", "group": "Mar", "layers": [
         {"type": "fill", "var": "swh"},
         {"type": "contour", "var": "wper"},
-        {"type": "vectors", "var": "wavedir", "density": 0.7}]},
+        {"type": "vectors", "var": "wavedir", "density": 1.4}]},
     "ondas_periodo": {"name": "Ondas: período e direção", "group": "Mar", "layers": [
         {"type": "fill", "var": "wper"},
         {"type": "contour", "var": "swh"},
-        {"type": "vectors", "var": "wavedir", "density": 0.7}]},
+        {"type": "vectors", "var": "wavedir", "density": 1.4}]},
 }
 
 

@@ -35,6 +35,8 @@ async def ifs_download(model, c: httpx.AsyncClient, run, step, keys) -> dict[Key
                   and e.get("levtype", "sfc") == "sfc"), None)
         if e is not None:
             todo.append((k, e))
+    if keys and not todo:
+        raise FieldUnavailable("Sem ondas do ECMWF IFS neste passo")
     blobs = await asyncio.gather(*(model._range(c, url, e) for _, e in todo))
     return {k: b for (k, _), b in zip(todo, blobs)}
 

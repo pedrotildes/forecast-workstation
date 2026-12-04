@@ -42,8 +42,8 @@ LONG = {
     "gust": "Rajada a 10 m", "refc": "Refletividade composta",
     "frzl": "Altitude da isotérmica de 0 °C", "tmax": "Temperatura máxima a 2 m",
     "tmin": "Temperatura mínima a 2 m",
-    "swh": "altura significativa das ondas", "wdir": "direção de onde vêm as ondas",
-    "wper": "período da onda dominante",
+    "swh": "Altura significativa das ondas", "wdir": "Direção de onde vêm as ondas",
+    "wper": "Período da onda dominante",
 }
 # unidades canónicas (models/base.py): usadas quando o texto GRIB falta ou não é compatível
 CANON = {

@@ -173,6 +173,33 @@ def _draw_wind(ax, lats, lons, u, v, layer, region):
              color=color, zorder=5, sizes={"emptybarb": 0.0, "spacing": 0.16, "height": 0.42})
 
 
+def _grid_shape(ax, n, extent=None):
+    """Quiver regrid shape (ny, nx) for ``n`` arrows; cartopy's private helper when available,
+    otherwise a square (n, n) so a cartopy upgrade degrades instead of raising."""
+    if extent is None:
+        extent = ax.get_extent(ax.projection)
+    fn = getattr(ax, "_regrid_shape_aspect", None)
+    if fn is not None:
+        try:
+            return fn(n, extent)
+        except Exception:  # noqa: BLE001 — private API changed
+            pass
+    return (n, n)
+
+
+# unit arrows: a fixed fraction of the arrow spacing on the page (Portugal at density 1.4:
+# 24 arrows over ~12 in -> 0.22 in long, 0.0018 of the axes width thick)
+_ARROW_LEN_FRAC = 0.44
+_ARROW_WIDTH_FRAC = 0.0432
+
+
+def _unit_arrow_size(ax, shape) -> tuple[float, float]:
+    """(width, length) in inches of a unit-direction arrow, from the spacing between arrows."""
+    w_in = ax.get_position().width * ax.figure.get_figwidth()
+    spacing = w_in / max(int(shape[1]), 1)
+    return _ARROW_WIDTH_FRAC * spacing, _ARROW_LEN_FRAC * spacing
+
+
 def _unit_grid(ax, lats, lons, u, v, n):
     """Regrid unit vectors onto the quiver grid (as cartopy's ``regrid_shape`` does) and
     renormalise them to length 1; cells without data (NaN, land) come back masked,
@@ -180,7 +207,7 @@ def _unit_grid(ax, lats, lons, u, v, n):
     from cartopy.vector_transform import vector_scalar_to_grid
     ok = np.isfinite(u) & np.isfinite(v)
     extent = ax.get_extent(ax.projection)
-    shape = ax._regrid_shape_aspect(n, extent)
+    shape = _grid_shape(ax, n, extent)
     x, y, ug, vg, okg = vector_scalar_to_grid(
         PC, ax.projection, shape, lons, lats, np.where(ok, u, 0.0), np.where(ok, v, 0.0),
         ok.astype(float), target_extent=extent)
@@ -196,12 +223,15 @@ def _draw_vectors(ax, lats, lons, u, v, layer, region):
     n = max(8, int(region.barbs * density * 0.8))
     ref = float(layer.get("ref", 10.0))
     if layer.get("unit"):
-        # direction only: fixed-length arrows (0.22 in), none where there is no data (land)
+        # direction only: arrows sized from their spacing, none where there is no data (land)
         x, y, ug, vg = _unit_grid(ax, lats, lons, u, v, n)
+        width, length = _unit_arrow_size(ax, _grid_shape(ax, n))
         ax.quiver(x, y, ug, vg, transform=ax.projection,
                   color=layer.get("color", "#111111"), zorder=5, scale_units="inches",
-                  scale=1 / 0.22, width=0.0026, headwidth=4, headlength=4.5, minlength=0,
-                  path_effects=[pe.withStroke(linewidth=1.6, foreground="white")])
+                  scale=1 / length, width=width, units="inches", headwidth=4,
+                  headlength=4.5, minlength=0,
+                  path_effects=[pe.withStroke(linewidth=max(0.8, 1.6 * length / 0.22),
+                                              foreground="white")])
         return
     q = ax.quiver(lons, lats, np.nan_to_num(u), np.nan_to_num(v), transform=PC, regrid_shape=n,
                   color=layer.get("color", "#1b1b1b"), zorder=5, scale_units="inches",

@@ -21,7 +21,7 @@ def _entry(param, n=10):
     return {"param": param, "levtype": "sfc", "_offset": 0, "_length": n}
 
 
-def _patch_ifs(monkeypatch, wave_ok=True):
+def _patch_ifs(monkeypatch, wave_ok=True, wave_params=("swh", "mwd", "pp1d")):
     m = ECMWF_IFS()
     streams = []
 
@@ -30,7 +30,7 @@ def _patch_ifs(monkeypatch, wave_ok=True):
         if stream == "wave":
             if not wave_ok:
                 raise FieldUnavailable("sem wave")
-            return "url-wave", [_entry("swh"), _entry("mwd"), _entry("pp1d")]
+            return "url-wave", [_entry(p) for p in wave_params]
         return "url-oper", [_entry("msl")]
 
     async def rng(c, url, e):
@@ -73,6 +73,14 @@ def test_ifs_wave_only_missing_raises_clear_message(monkeypatch):
     m, _ = _patch_ifs(monkeypatch, wave_ok=False)
     with pytest.raises(FieldUnavailable, match="Sem ondas do ECMWF IFS"):
         asyncio.run(m._download(RUN, 24, WAVE_KEYS, DOM))
+
+
+def test_ifs_wave_index_without_requested_params(monkeypatch):
+    m, _ = _patch_ifs(monkeypatch, wave_params=("hmax",))
+    with pytest.raises(FieldUnavailable, match="Sem ondas do ECMWF IFS"):
+        asyncio.run(m._download(RUN, 24, WAVE_KEYS, DOM))
+    out = asyncio.run(m._download(RUN, 24, [("msl", 0), ("swh", 0)], DOM))
+    assert out == {("msl", 0): b"url-oper:msl"}
 
 
 def test_ifs_index_stream_cache_names_and_streams(monkeypatch, tmp_path):

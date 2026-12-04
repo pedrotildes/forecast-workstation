@@ -125,6 +125,33 @@ def test_regrid_like_bilinear_and_nan():
     assert np.isnan(g.values[:, 0]).all() and np.isnan(g.values[:, 2]).all()
 
 
+def _coast_field():
+    lats = np.arange(30.0, 31.01, 0.25)
+    lons = np.arange(-10.0, -10.0 + 0.25 * 105, 0.25)           # 105 lons (atmosférica)
+    v = np.add.outer(lats, lons).astype(np.float32)
+    v[:, 60:] = np.nan                                           # terra a leste
+    return lats, lons, v
+
+
+def test_regrid_like_shared_nodes_keep_coast():
+    lats, lons, v = _coast_field()
+    f = Field(lats, lons[:104], v[:, :104])                      # grelha de ondas (104)
+    g = regrid_like(f, lats, lons)
+    assert g.values.dtype == f.values.dtype
+    np.testing.assert_array_equal(g.values[:, :60], f.values[:, :60])   # costa incluída (col. 59)
+    assert np.isnan(g.values[:, 60:]).all()
+
+
+def test_regrid_angle_like_shared_nodes_keep_coast():
+    from app.grib import regrid_angle_like
+    lats, lons, v = _coast_field()
+    d = ((v * 7) % 360).astype(np.float32)
+    f = Field(lats, lons[:104], d[:, :104])
+    g = regrid_angle_like(f, lats, lons)
+    np.testing.assert_allclose(g.values[:, :60], f.values[:, :60], atol=1e-3)
+    assert np.isnan(g.values[:, 60:]).all()
+
+
 def test_regrid_angle_like_wraps_north():
     from app.grib import regrid_angle_like
     vals = np.where(np.arange(len(LONS)) % 2 == 0, 350.0, 10.0) * np.ones((len(LATS), 1))
@@ -185,6 +212,31 @@ def test_unit_arrows_have_unit_length(monkeypatch):
     ok = ~np.ma.getmaskarray(ug)
     assert ok.any() and (~ok).any()
     np.testing.assert_allclose(np.hypot(ug[ok], vg[ok]), 1.0, atol=1e-6)
+
+
+def test_wave_presets_double_arrow_density():
+    from app.maps.compose import PRESETS
+    for p in ("ondas", "ondas_periodo"):
+        assert PRESETS[p]["layers"][2]["density"] == 1.4
+
+
+def test_unit_arrows_thinner_on_wider_regions(monkeypatch):
+    from app.maps import render
+    from app.maps.compose import build_job
+    sizes = {}
+    orig = render._unit_arrow_size
+    for reg in ("portugal", "nea"):
+        def spy(ax, shape, reg=reg):
+            sizes[reg] = orig(ax, shape)
+            return sizes[reg]
+        monkeypatch.setattr(render, "_unit_arrow_size", spy)
+        job = asyncio.run(build_job(wave_model(), RUN, 0, [0], reg,
+                                    [{"type": "fill", "var": "swh"},
+                                     {"type": "vectors", "var": "wavedir", "density": 1.4}]))
+        render.render_job(job)
+    (w_pt, l_pt), (w_nea, l_nea) = sizes["portugal"], sizes["nea"]
+    assert w_nea < w_pt and l_nea < l_pt
+    assert 0.18 < l_pt < 0.26 and 0.0014 < w_pt / 11.98 < 0.0024      # Portugal ≈ look de hoje
 
 
 @pytest.mark.parametrize("preset", ["ondas", "ondas_periodo"])
