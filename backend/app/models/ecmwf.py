@@ -15,6 +15,7 @@ import httpx
 
 from ..config import GRIB_CACHE, HTTP_TIMEOUT, USER_AGENT
 from ..grib import Field
+from . import waves_src
 from .base import Domain, FieldUnavailable, Key, Model, TTLCache, cycle_floor, utcnow
 
 MIRRORS = ["https://data.ecmwf.int/forecasts",
@@ -118,12 +119,15 @@ class _ECMWFBase(Model):
         return s
 
     # --- download ----------------------------------------------------
-    async def _index(self, c: httpx.AsyncClient, run, step) -> tuple[str, list[dict]]:
-        ck = (run, step)
+    async def _index(self, c: httpx.AsyncClient, run, step,
+                     stream: str | None = None) -> tuple[str, list[dict]]:
+        ck = (run, step) if stream is None else (run, step, stream)
         if ck in self._idx_cache:
             return self._idx_cache[ck]
-        p = GRIB_CACHE / self.id / run.strftime("%Y%m%d%H") / f"{step:03d}" / "index.jsonl"
-        src = p.with_name("source.txt")            # GRIB URL the cached index belongs to
+        suffix = "" if stream is None else f"-{stream}"
+        p = (GRIB_CACHE / self.id / run.strftime("%Y%m%d%H") / f"{step:03d}"
+             / f"index{suffix}.jsonl")
+        src = p.with_name(f"source{suffix}.txt")            # GRIB URL the cached index belongs to
         if p.exists() and src.exists():
             try:
                 entries = [json.loads(line) for line in p.read_text().splitlines() if line.strip()]
@@ -135,8 +139,14 @@ class _ECMWFBase(Model):
         last_err = None
         # data.ecmwf.int keeps only the last few days: older runs come from the AWS mirror
         mirrors = MIRRORS if utcnow() - run < dt.timedelta(days=DIRECT_DAYS) else MIRRORS[1:]
+        if stream is None:
+            streams = self.streams(run)
+        elif stream == "wave" and run.hour in (6, 18):
+            streams = ["wave", "scwv"]
+        else:
+            streams = [stream]
         for m in mirrors:
-            for st in self.streams(run):
+            for st in streams:
                 # S3 answers 503 "slow down" under load: retry with back-off before giving up
                 for attempt in range(5):
                     try:
@@ -201,7 +211,9 @@ class _ECMWFBase(Model):
 
     def _postprocess(self, key: Key, f: Field) -> Field:
         name = key[0]
-        if name == "tp":
+        if name in waves_src.WAVE:
+            f.units = waves_src.UNITS[name]
+        elif name == "tp":
             if f.units.strip() == "m":       # IFS: metres; AIFS: kg m-2 (= mm)
                 f.values = f.values * 1000.0
             f.units = "mm"
@@ -221,7 +233,26 @@ class ECMWF_IFS(_ECMWFBase):
     path_model = "ifs"
     description = "ECMWF IFS HRES (Open Data) — 0.25°, 00/12Z até +360 h, 06/18Z até +144 h"
     native = {"gh", "t", "r", "q", "u", "v", "w", "msl", "sp", "t2m", "d2m",
-              "u10", "v10", "tp", "mucape", "pwat", "tcc", "gust", "tmax", "tmin"}
+              "u10", "v10", "tp", "mucape", "pwat", "tcc", "gust", "tmax", "tmin",
+              *waves_src.WAVE}
+
+    async def _download(self, run, step, keys, domain: Domain) -> dict[Key, bytes]:
+        wave = [k for k in keys if waves_src.is_wave(k)]
+        atmos = [k for k in keys if not waves_src.is_wave(k)]
+        if not wave:
+            return await super()._download(run, step, keys, domain)
+        out: dict[Key, bytes] = {}
+        if atmos:
+            out = await super()._download(run, step, atmos, domain)
+        try:
+            async with httpx.AsyncClient(timeout=HTTP_TIMEOUT, http2=False,
+                                         headers={"User-Agent": USER_AGENT}) as c:
+                out.update(await waves_src.ifs_download(self, c, run, step, wave))
+        except FieldUnavailable:
+            if not atmos:
+                raise FieldUnavailable(f"Sem ondas do {self.name} neste run/passo "
+                                       "(as ondas saem nos runs das 00 e 12 UTC)") from None
+        return out
 
     def stream(self, run):
         # 06/18Z runs are published in the "oper" stream too (formerly "scda", to +90 h)
