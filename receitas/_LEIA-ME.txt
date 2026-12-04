@@ -81,6 +81,7 @@ escritas não impedem a receita de aparecer: o formulário mostra um aviso.
       Cada variável tem o atributo «units» (que o MetPy/pint percebe) e «long_name».
       O CRS já vem aplicado: metpy.calc (vorticity, advection, q_vector, …) funciona logo.
       Se pedir «q» e o modelo só tiver «r» (ou o contrário), a que falta é calculada.
+      Ondas (GFS e ECMWF IFS): "swh" (altura, m), "wdir" (direção de onde vêm, °), "wper" (período, s).
 
   receita.corte(variaveis, pontos=100)  →  xarray.Dataset
       O mesmo que campos(), já interpolado ao longo da linha A→B com

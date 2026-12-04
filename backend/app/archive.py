@@ -150,7 +150,8 @@ def parse_t(s: str) -> dt.datetime:
 
 # ===================================================================== what to archive
 SFC = ["msl", "sp", "tp", "t2m", "d2m", "u10", "v10", "gust", "tcc", "lcc", "mcc", "hcc",
-       "cape", "mlcape", "mucape", "cin", "pwat", "refc", "frzl", "tmax", "tmin", "orog"]
+       "cape", "mlcape", "mucape", "cin", "pwat", "refc", "frzl", "tmax", "tmin", "orog",
+       "swh", "wdir", "wper"]
 KEY_LEVELS = [1000, 925, 850, 700, 600, 500, 400, 300, 250]   # = products.ARCHIVE_LEVELS
 KEY_VARS = ["gh", "t", "u", "v", "r"]
 FULL_VARS = ["gh", "t", "u", "v", "r", "w"]

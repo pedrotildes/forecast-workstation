@@ -13,10 +13,11 @@ from app.grib import Field
 from test_products_dynamics import synth
 
 LEVELS = [1000, 925, 850, 700, 600, 500, 400, 300, 250]
-SFC = {"msl", "sp", "t2m", "d2m", "u10", "v10"}
+SFC = {"msl", "sp", "t2m", "d2m", "u10", "v10", "swh", "wdir", "wper"}
 UNITS = {"t": "K", "gh": "gpm", "u": "m s**-1", "v": "m s**-1", "w": "Pa s**-1", "r": "%",
          "q": "kg kg**-1", "msl": "Pa", "sp": "Pa", "t2m": "K", "d2m": "K",
-         "u10": "m s**-1", "v10": "m s**-1"}
+         "u10": "m s**-1", "v10": "m s**-1", "swh": "m", "wdir": "degree", "wper": "s"}
+WAVES = {"swh": 2.5, "wdir": 300.0, "wper": 11.0}
 RUN = dt.datetime(2026, 11, 30, 0)
 
 _MADE: dict[str, "FakeModel"] = {}
@@ -69,7 +70,10 @@ class FakeModel:
         for name, lv in keys:
             if not self.has(name, lv):
                 continue
-            v = synth(name, lv, lats, lons)
+            if name in WAVES:
+                v = np.full((len(lats), len(lons)), WAVES[name])
+            else:
+                v = synth(name, lv, lats, lons)
             if name in ("t", "t2m"):
                 v = v + 0.1 * step
             out[(name, lv)] = Field(lats, lons, v, UNITS[name])
